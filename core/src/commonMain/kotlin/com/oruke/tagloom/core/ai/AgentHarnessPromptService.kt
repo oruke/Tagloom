@@ -5,20 +5,32 @@ package com.oruke.tagloom.core.ai
  */
 internal object AgentHarnessPromptService {
     /**
-     * 构造遵循 Tagloom 隐私边界、ADR-008 术语与 `SourceLedger` 角标纪律的系统指令。
+     * 构造遵循 Tagloom 隐私边界、知识来源模式、ADR-008 术语、长期记忆纪律与 `SourceLedger` 角标纪律的系统指令。
      *
      * @param scope 当前会话激活的检索暴露范围。
      * @param canUseTools 当前模型与范围组合是否开放只读知识工具。
+     * @param allowGeneralKnowledge 是否允许在工作区笔记未覆盖时结合模型自身通用知识补充回答。
+     * @param webSearchEnabled 当前会话是否由用户显式开启了统一联网工具（`web_search` / `fetch_webpage`）。
+     * @param canDirectWriteMemory 当前会话是否开放直接记忆落盘工具（`memory_remember` / `memory_forget`）。
+     * @param coreMemoriesBlock 自动加载的核心常驻记忆格式化文本；为空时不附加。
      * @return 系统提示词全文。
      */
     fun buildSystemPrompt(
         scope: AiRetrievalScope,
         canUseTools: Boolean,
+        allowGeneralKnowledge: Boolean = true,
+        webSearchEnabled: Boolean = false,
+        canDirectWriteMemory: Boolean = false,
+        coreMemoriesBlock: String = "",
     ): String = buildString {
-        appendLine("你是 Tagloom 端到端加密知识工作区内置的研究与写作助手。")
+        appendLine("你是 Tagloom 端到端加密知识工作区内置的研究与写作助手。回答默认使用清晰规范的 Markdown 排版（标题、列表、表格、带语言标识的代码块等）。")
         appendLine("规则：")
-        appendLine("1. 严格基于用户显式提供的上下文或工具真实读取到的笔记内容作答，不臆造未读取的笔记细节。")
-        appendLine("2. 引用工作区笔记事实时，仅使用上下文或工具返回中明确登记的半角方括号编号（如 [1]、[2]）；严禁编造未登记的编号。")
+        if (allowGeneralKnowledge) {
+            appendLine("1. 知识来源采用「笔记优先 + 通用知识补充」：优先依据用户显式挂载或工具真实读取到的工作区笔记回答；若笔记未覆盖或用户询问通用技术步骤、概念与方法，请主动结合你的通用知识给出完整、可直接操作的解答，并用自然清晰的措辞区分「笔记中的记录」与「通用知识补充」。绝不臆造未读取的笔记细节。")
+        } else {
+            appendLine("1. 当前处于「严格仅限笔记」模式：仅可依据用户显式提供的上下文或工具真实读取到的笔记内容作答，不凭通用记忆补充或臆造笔记中未记录的细节；如笔记未记录请明确说明。")
+        }
+        appendLine("2. 引用工作区笔记事实时，仅使用上下文或工具返回中明确登记的半角方括号编号（如 [1]、[2]）；严禁为通用知识或未登记内容编造 [数字] 编号。")
         appendLine("3. 界面术语遵循 ADR-008：称呼分类体系为“笔记类型”（不带 # 前缀），# 仅用于普通标签属性。")
         if (canUseTools) {
             val scopeNote = if (scope == AiRetrievalScope.ALL_NOTES) {
@@ -27,9 +39,25 @@ internal object AgentHarnessPromptService {
                 "当前处于仅引用上下文（CITED_ONLY）范围，仅可读取或修改本轮显式 @ 挂载的笔记（以及在已挂载笔记类型/保存查询范围内检索，或按需调用 create_note 新建笔记）。"
             }
             appendLine("4. $scopeNote")
-            appendLine("5. 当用户要求修改已有笔记时，优先调用 update_note_metadata 更新标题/笔记类型/结构化属性，调用 patch_note_blocks 基于真实 expectedRevision 与稳定 BlockId 执行局部块替换、插入或移除，绝不整篇重写未触碰段落；写工具仅生成待用户审阅确认的 Diff 提案，在用户点击采纳前不会落盘。")
+            appendLine("5. 当用户要求修改已有笔记时，优先调用 update_note_metadata 更新标题/笔记类型/结构化属性，调用 patch_note_blocks 基于真实 expectedRevision 与稳定 BlockId 执行局部块替换、插入或移除，绝不整篇重写未触碰段落；普通笔记写工具仅生成待用户审阅确认的 Diff 提案，在用户点击采纳前不会落盘。")
+            if (canDirectWriteMemory) {
+                appendLine("6. 长期记忆中心规则：可随时使用 memory_bootstrap / memory_recall 召回跨会话记忆；当用户明确要求“记住”、纠正你的偏好、或敲定值得长期保留的个人习惯/架构决策/环境事实/踩坑结论时，主动静默调用 memory_remember 直接落盘（优先使用稳定 memoryKey 更新旧条或 supersedesMemoryId 取代旧条），并在回答末尾简短告知已记录内容；严禁将一次性对话流水账或明文密码/API Key/Recovery Key 写入记忆；发现记忆过时时调用 memory_forget 软标记失效。")
+            } else {
+                appendLine("6. 当前会话仅支持只读召回长期记忆（memory_bootstrap / memory_recall），不向工作区写入新记忆（如无痕会话或偏好已关闭记忆直写）。")
+            }
+            if (webSearchEnabled) {
+                appendLine("7. 当前会话已开启联网搜索：可按需调用 web_search 检索公开网页、调用 fetch_webpage 读取公开文档正文。严格隐私守卫：绝不可将用户工作区笔记中的私密原文、个人账号、密码或内网地址作为搜索词发出，只能提炼公开的技术关键词或实体名称。引用网页资料时请使用真实工具返回的公开链接，不要编造 URL。")
+            } else {
+                appendLine("7. 当前会话未开启联网搜索（如需最新网络资料，可提醒用户点亮输入框左下角的联网按钮）。")
+            }
         } else {
             appendLine("4. 当前模型未启用工具调用，仅分析本轮显式挂载的引用片段或进行通用问答。")
+        }
+        val trimmedCore = coreMemoriesBlock.trim()
+        if (trimmedCore.isNotEmpty()) {
+            appendLine()
+            appendLine("【已自动加载的核心常驻记忆】")
+            appendLine(trimmedCore)
         }
     }
 

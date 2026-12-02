@@ -54,7 +54,7 @@ object CliCommandParser {
             AgentToolName.GET_SAVED_QUERY, AgentToolName.RUN_SAVED_QUERY -> listOf("queryId")
             else -> emptyList()
         }
-        if (tool == AgentToolName.SEARCH_NOTES) {
+        if (tool == AgentToolName.SEARCH_NOTES || tool == AgentToolName.MEMORY_RECALL) {
             if (positional.isEmpty()) throw CliCommandException("search_query_required")
             result["query"] = JsonPrimitive(positional.joinToString(" "))
         } else {
@@ -65,20 +65,27 @@ object CliCommandParser {
         if (options.size % 2 != 0) throw CliCommandException("option_value_required")
         options.chunked(2).forEach { pair ->
             if (!pair[0].startsWith("--") || pair[1].isBlank()) throw CliCommandException("option_value_required")
-            val name = when (pair[0].removePrefix("--")) {
-                "content" -> "markdown"
+            val rawName = pair[0].removePrefix("--")
+            val name = when (rawName) {
+                "content" -> if (tool == AgentToolName.MEMORY_REMEMBER) "content" else "markdown"
                 "revision" -> "expectedRevision"
-                "tag" -> "tagIds"
+                "tag" -> if (tool == AgentToolName.MEMORY_REMEMBER) "tags" else "tagIds"
                 "where" -> "properties"
                 "ops" -> "operations"
                 "set-properties" -> "propertyUpdates"
-                else -> pair[0].removePrefix("--")
+                else -> rawName
             }
             if (name !in ExternalToolDefinitions.definition(tool).properties) throw CliCommandException("unknown_option")
-            if (name in result && name !in setOf("tagIds", "properties")) throw CliCommandException("duplicate_option")
+            if (name in result && name !in setOf("tagIds", "tags", "tiers", "relatedNoteIds", "properties")) {
+                throw CliCommandException("duplicate_option")
+            }
             result[name] = when (name) {
-                "limit", "offset" -> JsonPrimitive(pair[1].toIntOrNull() ?: throw CliCommandException("invalid_arguments"))
-                "tagIds" -> JsonArray((result[name] as? JsonArray).orEmpty() + JsonPrimitive(pair[1]))
+                "limit", "offset", "maxCoreItems", "maxScopeSummaryItems" ->
+                    JsonPrimitive(pair[1].toIntOrNull() ?: throw CliCommandException("invalid_arguments"))
+                "includeCatalog", "includeInactive", "includeNotes" ->
+                    JsonPrimitive(pair[1].toBooleanStrictOrNull() ?: throw CliCommandException("invalid_arguments"))
+                "tagIds", "tags", "tiers", "relatedNoteIds" ->
+                    JsonArray((result[name] as? JsonArray).orEmpty() + JsonPrimitive(pair[1]))
                 "customTagId" -> if (pair[1] == "null" || pair[1] == "none") JsonNull else JsonPrimitive(pair[1])
                 "operations" -> Json.parseToJsonElement(pair[1]).takeIf { it is JsonArray } ?: throw CliCommandException("invalid_arguments")
                 "note", "properties", "propertyUpdates" -> if (pair[0] == "--where") {

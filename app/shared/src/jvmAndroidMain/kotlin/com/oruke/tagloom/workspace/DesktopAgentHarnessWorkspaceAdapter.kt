@@ -38,17 +38,25 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 /**
- * 将内置 [com.oruke.tagloom.core.ai.AgentHarness] 桥接至当前已解锁 `DesktopWorkspaceSession` 的进程内只读检索端口。
+ * 将内置 [com.oruke.tagloom.core.ai.AgentHarness] 桥接至当前已解锁 `DesktopWorkspaceSession` 的进程内检索、记忆直写与提案预演端口。
  *
  * @param session 当前已解锁的本地工作区会话。
+ * @param onMutation 内置 Agent 直接落盘记忆后触发的无明文 UI 刷新通知。
  */
 internal class DesktopAgentHarnessWorkspaceAdapter(
     private val session: DesktopWorkspaceSession,
+    private val onMutation: () -> Unit = {},
 ) : AgentHarnessWorkspacePort {
     /** 内置检索范围与 `@` 引用解析器。 */
     private val contextResolver = DesktopAgentHarnessContextResolver(session)
     /** 细粒度写提案预演构建器。 */
     private val proposalPreviewBuilder = DesktopAgentProposalPreviewBuilder(session, contextResolver)
+    /** 内置 Agent 共享的身份边界（默认覆盖工作区 ALLOW 范围，仍受 `AiAccessPolicy` 硬约束）。 */
+    private val builtinPrincipal = AgentPrincipal(
+        principalId = "tagloom-builtin-agent",
+        scopes = com.oruke.tagloom.core.agent.AgentPermissionScope.entries.toSet(),
+        trustedDirectWrite = true,
+    )
 
     /**
      * 解析作曲框挂载的 `@` 引用并按单轮上下文预算裁剪。
@@ -59,6 +67,62 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
     ): AgentResolvedContextPayload = session.sessionMutex.withLock {
         session.requireOpen()
         contextResolver.resolveLocked(refs, budget)
+    }
+
+    /**
+     * 自动加载当前工作区所有有效 `ALLOW` 核心常驻记忆，供内置 `AgentHarness` 新会话冷启动注入。
+     */
+    override suspend fun loadCoreMemoriesPromptContext(
+        maxCharacters: Int,
+    ): AgentResolvedContextPayload = session.sessionMutex.withLock {
+        session.requireOpen()
+        DesktopMemoryQueryService(session, builtinPrincipal).loadCoreMemoriesForHarness(maxCharacters)
+    }
+
+    /**
+     * 在受控门禁下直接执行内置 Agent 的记忆写入或软失效工具，不经 Diff 卡片阻塞。
+     */
+    override suspend fun executeDirectMemoryWrite(
+        callId: String,
+        tool: AgentToolName,
+        argumentsJson: String,
+        maxResultCharacters: Int,
+    ): AgentReadToolExecutionOutcome = session.sessionMutex.withLock {
+        session.requireOpen()
+        val args = runCatching {
+            CanonicalJson.format.parseToJsonElement(argumentsJson.ifBlank { "{}" }).jsonObject
+        }.getOrElse {
+            return@withLock errorOutcome(callId, tool.wireName(), "invalid_arguments", "记忆参数 JSON 格式无效")
+        }
+        try {
+            val request = com.oruke.tagloom.core.external.ExternalToolRequestFactory.create(tool, args, callId)
+            val writer = DesktopMemoryWriteService(session, builtinPrincipal, isOwnerDirectCall = true)
+            val plan = writer.plan(request, defaultSourceAgent = "tagloom-builtin")
+            val resultJsonObj = writer.execute(plan, successAuditEvent = null)
+            onMutation()
+            val noteId = ObjectId(plan.noteId.value)
+            val title = plan.note.title
+            val actionLabel = when (plan.action) {
+                "created" -> "已记入新记忆「$title」"
+                "updated" -> "已更新记忆「$title」"
+                "superseded" -> "已写入新记忆「$title」并标记旧记忆为已取代"
+                "forgotten" -> "已标记记忆「$title」为过时/失效"
+                else -> "已更新长期记忆「$title」"
+            }
+            val revText = (resultJsonObj["revision"] as? JsonPrimitive)?.content.orEmpty()
+            AgentReadToolExecutionOutcome(
+                resultJson = clipJson(resultJsonObj, maxResultCharacters),
+                sources = listOf(AgentRawSourceCandidate(noteId, title, null, revText, title)),
+                trace = AgentToolTrace(
+                    callId = callId,
+                    toolName = tool.wireName(),
+                    summary = actionLabel,
+                    readNoteCount = 1,
+                ),
+            )
+        } catch (err: ExternalCallException) {
+            errorOutcome(callId, tool.wireName(), err.code, "记忆写入被拦截 (${err.code})")
+        }
     }
 
     /**
@@ -294,6 +358,24 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                     clipJson(schema.effectiveProperties(target.snapshot.payload), maxResultCharacters),
                     emptyList(),
                     AgentToolTrace(callId, tool.wireName(), "分析笔记「${target.snapshot.payload.title}」有效属性"),
+                )
+            }
+            AgentToolName.MEMORY_BOOTSTRAP -> {
+                val (json, sources) = DesktopMemoryQueryService(session, builtinPrincipal).bootstrap(args)
+                AgentReadToolExecutionOutcome(
+                    clipJson(json, maxResultCharacters),
+                    sources,
+                    AgentToolTrace(callId, tool.wireName(), "加载长期核心记忆与目录 (${sources.size} 条)", readNoteCount = sources.size),
+                )
+            }
+            AgentToolName.MEMORY_RECALL -> {
+                val queryText = ExternalToolArguments.string(args, "query").orEmpty()
+                val vectorHits = session.searchSemanticVectorsOrEmpty(queryText)
+                val (json, sources) = DesktopMemoryQueryService(session, builtinPrincipal).recall(args, vectorHits)
+                AgentReadToolExecutionOutcome(
+                    clipJson(json, maxResultCharacters),
+                    sources,
+                    AgentToolTrace(callId, tool.wireName(), "召回长期记忆「${queryText.take(24)}」(${sources.size} 条)", readNoteCount = sources.size),
                 )
             }
             else -> throw ExternalCallException("tool_unavailable")

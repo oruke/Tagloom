@@ -1,6 +1,8 @@
 package com.oruke.tagloom.index
 
 import com.oruke.tagloom.core.index.BacklinkIndexHit
+import com.oruke.tagloom.core.index.MemoryAccessStat
+import com.oruke.tagloom.core.index.NoteBlockVectorRecord
 import com.oruke.tagloom.core.index.NoteIndexDocument
 import com.oruke.tagloom.core.index.SearchIndexCheckpoint
 import com.oruke.tagloom.core.index.SearchIndexHit
@@ -9,6 +11,7 @@ import com.oruke.tagloom.core.index.SearchIndexRebuildProgress
 import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import com.oruke.tagloom.core.vector.VectorSearchHit
 
 /**
  * 定义可删除、可从已确认快照重建的跨平台索引能力。
@@ -94,6 +97,33 @@ interface SearchEngine {
         targetBlockId: BlockId? = null,
         allowedAiPolicies: Set<AiAccessPolicy>? = null,
     ): List<BacklinkIndexHit>
+
+    /** 在派生表中记录记忆命中时间与次数，绝不触发权威快照变更。 */
+    suspend fun recordMemoryAccess(noteIds: List<ObjectId>, accessedAt: String) {}
+
+    /** 批量读取记忆本地派生命中统计。 */
+    suspend fun readMemoryAccessStats(noteIds: Set<ObjectId>): Map<ObjectId, MemoryAccessStat> = emptyMap()
+
+    /** 原子写入或替换单篇 `ALLOW` 笔记的派生语义向量记录。 */
+    suspend fun upsertNoteVectors(noteId: ObjectId, modelFingerprint: String, vectors: List<NoteBlockVectorRecord>) {}
+
+    /** 清除指定笔记的全部派生语义向量。 */
+    suspend fun removeNoteVectors(noteId: ObjectId) {}
+
+    /** 读取指定笔记在当前模型指纹下已存在的块内容哈希映射。 */
+    suspend fun readNoteVectorHashes(noteId: ObjectId, modelFingerprint: String): Map<BlockId, String> = emptyMap()
+
+    /** 清理非当前激活模型指纹的旧向量记录。 */
+    suspend fun pruneVectorsForModel(activeModelFingerprint: String?) {}
+
+    /** 在本地加密 SQLite 派生向量表中按余弦相似度召回候选段落。 */
+    suspend fun searchVectors(
+        queryVector: FloatArray,
+        modelFingerprint: String,
+        limit: Int = 50,
+        allowedNoteIds: Set<ObjectId>? = null,
+        allowedAiPolicies: Set<AiAccessPolicy>? = setOf(AiAccessPolicy.ALLOW),
+    ): List<VectorSearchHit> = emptyList()
 
     /**
      * 关闭搜索会话并销毁其持有的会话材料。

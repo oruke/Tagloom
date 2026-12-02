@@ -3,6 +3,8 @@ package com.oruke.tagloom.index.jvm
 import com.oruke.tagloom.core.crypto.SecretKeyKind
 import com.oruke.tagloom.core.crypto.SecretKeyMaterial
 import com.oruke.tagloom.core.index.BacklinkIndexHit
+import com.oruke.tagloom.core.index.MemoryAccessStat
+import com.oruke.tagloom.core.index.NoteBlockVectorRecord
 import com.oruke.tagloom.core.index.NoteIndexDocument
 import com.oruke.tagloom.core.index.SearchIndexCheckpoint
 import com.oruke.tagloom.core.index.SearchIndexHit
@@ -12,6 +14,7 @@ import com.oruke.tagloom.core.index.SearchIndexRebuildProgress
 import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import com.oruke.tagloom.core.vector.VectorSearchHit
 import com.oruke.tagloom.index.IndexEngine
 import com.oruke.tagloom.index.SearchEngine
 import com.oruke.tagloom.index.sqlite.EncryptedSqliteSearchIndex
@@ -113,6 +116,55 @@ class JvmSqliteIndexEngine private constructor(
         targetBlockId: BlockId?,
         allowedAiPolicies: Set<AiAccessPolicy>?,
     ): List<BacklinkIndexHit> = delegate.backlinks(targetNoteId, targetBlockId, allowedAiPolicies)
+
+    /** 在派生表中记录记忆命中次数与时间，绝不改动权威快照。 */
+    override suspend fun recordMemoryAccess(noteIds: List<ObjectId>, accessedAt: String) {
+        delegate.recordMemoryAccess(noteIds, accessedAt)
+    }
+
+    /** 批量读取记忆的本地派生命中统计。 */
+    override suspend fun readMemoryAccessStats(noteIds: Set<ObjectId>): Map<ObjectId, MemoryAccessStat> =
+        delegate.readMemoryAccessStats(noteIds)
+
+    /** 原子写入或替换单篇 `ALLOW` 笔记的派生语义向量记录。 */
+    override suspend fun upsertNoteVectors(
+        noteId: ObjectId,
+        modelFingerprint: String,
+        vectors: List<NoteBlockVectorRecord>,
+    ) {
+        delegate.upsertNoteVectors(noteId, modelFingerprint, vectors)
+    }
+
+    /** 清除指定笔记的全部派生语义向量。 */
+    override suspend fun removeNoteVectors(noteId: ObjectId) {
+        delegate.removeNoteVectors(noteId)
+    }
+
+    /** 读取指定笔记在当前模型指纹下已存在的块内容哈希映射。 */
+    override suspend fun readNoteVectorHashes(
+        noteId: ObjectId,
+        modelFingerprint: String,
+    ): Map<BlockId, String> = delegate.readNoteVectorHashes(noteId, modelFingerprint)
+
+    /** 清理非当前激活模型指纹的旧向量记录。 */
+    override suspend fun pruneVectorsForModel(activeModelFingerprint: String?) {
+        delegate.pruneVectorsForModel(activeModelFingerprint)
+    }
+
+    /** 在本地加密 SQLite 派生向量表中执行策略过滤与余弦相似度近邻召回。 */
+    override suspend fun searchVectors(
+        queryVector: FloatArray,
+        modelFingerprint: String,
+        limit: Int,
+        allowedNoteIds: Set<ObjectId>?,
+        allowedAiPolicies: Set<AiAccessPolicy>?,
+    ): List<com.oruke.tagloom.core.vector.VectorSearchHit> = delegate.searchVectors(
+        queryVector = queryVector,
+        modelFingerprint = modelFingerprint,
+        limit = limit,
+        allowedNoteIds = allowedNoteIds,
+        allowedAiPolicies = allowedAiPolicies,
+    )
 
     /**
      * 关闭 SQLite 会话并清理本实例持有的临时资源。

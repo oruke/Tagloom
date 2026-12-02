@@ -44,7 +44,7 @@ class WorkspaceModeUiFlowTest {
             assertEquals(WorkspaceStorageMode.SERVER, source.gateway.serverRecovery.status()?.mode)
             val id = source.manager.sessionOrNull()!!.workspaceId
             onNode(hasText("设置") and hasClickAction()).performClick()
-            onNodeWithText("管理工作区模式").performScrollTo().performClick()
+            onNodeWithTag("settings_nav_sync").performClick()
             waitForModeText("服务器模式")
             onNodeWithTag("workspace-mode-local").performClick()
             waitUntil(timeoutMillis = 10_000) { runBlocking { source.gateway.serverRecovery.status()?.mode == WorkspaceStorageMode.LOCAL } }

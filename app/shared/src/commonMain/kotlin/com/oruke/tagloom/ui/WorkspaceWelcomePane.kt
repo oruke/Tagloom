@@ -65,20 +65,40 @@ internal fun WorkspaceWelcomePane(
     val pinValid = pin.length in 6..12 && pin.all(Char::isDigit)
 
     CenteredWorkspaceCard {
-        Text(stringResource(Res.string.workspace_app_name), style = MaterialTheme.typography.headlineLarge)
+        WorkspaceBrandHeader()
         if (step == WorkspaceWelcomeStep.RECENT) {
             val recent = requireNotNull(recentWorkspace)
-            Text(stringResource(Res.string.workspace_access_continue_to, recent.displayName), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(Res.string.workspace_access_continue_to, recent.displayName),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (recent.requiresPin) {
-                WorkspacePinTextField(pin, { pin = it }, stringResource(Res.string.workspace_access_pin_label), !busy)
-                Button(onClick = { onUnlock(pin) }, enabled = !busy && pinValid, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(Res.string.workspace_access_unlock))
-                }
+                WorkspacePinTextField(
+                    value = pin,
+                    onValueChange = { pin = it },
+                    label = stringResource(Res.string.workspace_access_pin_label),
+                    enabled = !busy,
+                    onSubmit = { if (!busy && pinValid) onUnlock(pin) },
+                )
+                TagloomPrimaryButton(
+                    text = stringResource(Res.string.workspace_access_unlock),
+                    onClick = { onUnlock(pin) },
+                    enabled = !busy && pinValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             } else {
-                Text(stringResource(Res.string.workspace_access_auto_open_description))
-                Button(onClick = onOpenRecent, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(Res.string.workspace_access_open))
-                }
+                Text(
+                    stringResource(Res.string.workspace_access_auto_open_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TagloomPrimaryButton(
+                    text = stringResource(Res.string.workspace_access_open),
+                    onClick = onOpenRecent,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             TextButton(onClick = { step = WorkspaceWelcomeStep.CHOOSE }, enabled = !busy) {
                 Text(stringResource(Res.string.workspace_access_use_another))

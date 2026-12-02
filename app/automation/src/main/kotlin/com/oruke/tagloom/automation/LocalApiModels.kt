@@ -31,7 +31,7 @@ data class LocalCallResponse(
     val result: AgentToolResult? = null,
 )
 
-/** 描述持有者授予当前会话的最小外部访问范围。 */
+/** 描述持有者授予外部 Agent 的最小访问范围与直写/持久化选项。 */
 @Serializable
 data class LocalGrantInput(
     /** 默认只允许笔记读取和查询。 */
@@ -42,6 +42,14 @@ data class LocalGrantInput(
     val maxItemsPerCall: Int = 100,
     /** 是否额外发现删除工具；仍要求 DELETE_NOTES scope 和二次确认。 */
     val includeDangerous: Boolean = false,
+    /** 可选人类可读标签名（如 `claude-code-win`、`codex-ssh`），用于设置页展示与管理。 */
+    val label: String? = null,
+    /** 是否允许对非删除/导出类写入免审批直接落盘（仍遵守 `AiAccessPolicy` 硬拦截与加密审计）。 */
+    val trustedDirectWrite: Boolean = false,
+    /** 可选记忆作用域白名单；为空表示全域记忆互通。 */
+    val allowedScopes: Set<String>? = null,
+    /** 是否持久化保存到本机安全存储以跨锁定与重启自动恢复（锁定时仍严格拒访）。 */
+    val persistent: Boolean = false,
 )
 
 /** 返回新授权身份与只展示一次的 Token，禁止写入日志。 */
@@ -51,8 +59,39 @@ data class LocalGrantResponse(
     val principalId: String,
     /** 仅本次响应包含的高熵访问凭据。 */
     val token: String,
-    /** 随机解锁会话身份。 */
+    /** 随机解锁会话身份；工作区未解锁时允许为空占位（仅限持久授权）。 */
     val sessionId: String,
+    /** 是否为持久化可撤销长期 Token。 */
+    val persistent: Boolean = false,
+    /** 人类可读标签名。 */
+    val label: String? = null,
+    /** 是否开启受信任直写。 */
+    val trustedDirectWrite: Boolean = false,
+)
+
+/** 返回持有者查看已签发 Agent 授权的脱敏摘要（绝不包含 Token 明文或摘要）。 */
+@Serializable
+data class LocalGrantSummary(
+    /** 随机 principal 身份，用于撤销。 */
+    val principalId: String,
+    /** 人类可读标签名。 */
+    val label: String,
+    /** 是否持久化保存。 */
+    val persistent: Boolean,
+    /** 授予的权限 scope 集合。 */
+    val scopes: Set<AgentPermissionScope>,
+    /** 是否开启受信任直写。 */
+    val trustedDirectWrite: Boolean,
+    /** 可选记忆作用域白名单。 */
+    val allowedScopes: Set<String>? = null,
+    /** 可选单篇笔记白名单数量；为空表示全工作区范围。 */
+    val allowedNoteCount: Int? = null,
+    /** 单次调用上限。 */
+    val maxItemsPerCall: Int = 100,
+    /** 是否暴露删除工具。 */
+    val includeDangerous: Boolean = false,
+    /** 签发 UTC 时间戳。 */
+    val createdAt: String = "",
 )
 
 /** 返回当前 Token 可发现且已真实实现的工具。 */
@@ -64,6 +103,8 @@ data class LocalToolList(
     val principal: AgentPrincipal,
     /** scope 过滤后的工具 schema。 */
     val tools: List<ExternalToolDefinition>,
+    /** 当前凭据是否为支持跨解锁会话自动恢复的持久化 Token 或 owner 凭据。 */
+    val persistent: Boolean = false,
 )
 
 /** 仅 owner 能提交的确认事实，Agent Token 不具备此端点权限。 */

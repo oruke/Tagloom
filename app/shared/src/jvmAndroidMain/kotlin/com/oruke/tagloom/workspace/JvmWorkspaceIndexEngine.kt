@@ -1,13 +1,17 @@
 package com.oruke.tagloom.workspace
 
 import com.oruke.tagloom.core.index.BacklinkIndexHit
+import com.oruke.tagloom.core.index.MemoryAccessStat
+import com.oruke.tagloom.core.index.NoteBlockVectorRecord
 import com.oruke.tagloom.core.index.NoteIndexDocument
 import com.oruke.tagloom.core.index.SearchIndexCheckpoint
 import com.oruke.tagloom.core.index.SearchIndexHit
 import com.oruke.tagloom.core.index.SearchIndexQuery
 import com.oruke.tagloom.core.index.SearchIndexRebuildProgress
+import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import com.oruke.tagloom.core.vector.VectorSearchHit
 import com.oruke.tagloom.index.IndexEngine
 import com.oruke.tagloom.index.SearchEngine
 
@@ -20,7 +24,7 @@ import com.oruke.tagloom.index.SearchEngine
  *
  * @param gateway 当前 JVM 工作区生命周期网关。
  */
-internal class JvmWorkspaceIndexEngine(
+class JvmWorkspaceIndexEngine(
     private val gateway: DesktopWorkspaceGateway,
 ) : IndexEngine, SearchEngine {
     /**
@@ -88,8 +92,57 @@ internal class JvmWorkspaceIndexEngine(
     override suspend fun backlinks(
         targetNoteId: ObjectId,
         targetBlockId: BlockId?,
-        allowedAiPolicies: Set<com.oruke.tagloom.core.model.AiAccessPolicy>?,
+        allowedAiPolicies: Set<AiAccessPolicy>?,
     ): List<BacklinkIndexHit> = requireSession().backlinks(targetNoteId, targetBlockId, allowedAiPolicies)
+
+    /** 在派生表中记录记忆命中次数与时间，绝不触发权威快照提交。 */
+    override suspend fun recordMemoryAccess(noteIds: List<ObjectId>, accessedAt: String) {
+        requireSession().recordMemoryAccess(noteIds, accessedAt)
+    }
+
+    /** 批量读取记忆的本地派生命中统计。 */
+    override suspend fun readMemoryAccessStats(noteIds: Set<ObjectId>): Map<ObjectId, MemoryAccessStat> =
+        requireSession().readMemoryAccessStats(noteIds)
+
+    /** 原子写入或替换单篇 `ALLOW` 笔记的派生语义向量。 */
+    override suspend fun upsertNoteVectors(
+        noteId: ObjectId,
+        modelFingerprint: String,
+        vectors: List<NoteBlockVectorRecord>,
+    ) {
+        requireSession().upsertNoteVectors(noteId, modelFingerprint, vectors)
+    }
+
+    /** 清除指定笔记的全部派生语义向量。 */
+    override suspend fun removeNoteVectors(noteId: ObjectId) {
+        requireSession().removeNoteVectors(noteId)
+    }
+
+    /** 读取指定笔记在当前模型指纹下已存在的块内容哈希映射。 */
+    override suspend fun readNoteVectorHashes(
+        noteId: ObjectId,
+        modelFingerprint: String,
+    ): Map<BlockId, String> = requireSession().readNoteVectorHashes(noteId, modelFingerprint)
+
+    /** 清理非当前激活模型指纹的旧向量记录。 */
+    override suspend fun pruneVectorsForModel(activeModelFingerprint: String?) {
+        requireSession().pruneVectorsForModel(activeModelFingerprint)
+    }
+
+    /** 在本地加密 SQLite 派生向量表中按策略过滤与余弦相似度召回候选段落。 */
+    override suspend fun searchVectors(
+        queryVector: FloatArray,
+        modelFingerprint: String,
+        limit: Int,
+        allowedNoteIds: Set<ObjectId>?,
+        allowedAiPolicies: Set<AiAccessPolicy>?,
+    ): List<VectorSearchHit> = requireSession().searchVectors(
+        queryVector = queryVector,
+        modelFingerprint = modelFingerprint,
+        limit = limit,
+        allowedNoteIds = allowedNoteIds,
+        allowedAiPolicies = allowedAiPolicies,
+    )
 
     /**
      * 关闭当前 JVM 工作区会话并销毁会话密钥。

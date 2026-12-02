@@ -229,6 +229,7 @@ internal fun AgentCompanionPane(
                 }
                 AgentMessageList(
                     messages = selectedEntry?.thread?.messages.orEmpty(),
+                    pendingUserMessage = controller.pendingUserMessageForSelected,
                     compactions = selectedEntry?.thread?.compactions.orEmpty(),
                     activeCompactionId = selectedEntry?.thread?.activeCompactionId,
                     liveProgress = liveForSelected,

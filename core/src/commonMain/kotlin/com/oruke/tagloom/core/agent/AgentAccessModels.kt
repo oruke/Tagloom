@@ -91,6 +91,18 @@ enum class AgentToolName {
 
     /** 导出 Note。 */
     EXPORT_NOTE,
+
+    /** 开场加载核心常驻记忆、指定作用域摘要与紧凑记忆目录。 */
+    MEMORY_BOOTSTRAP,
+
+    /** 按语义/关键词与结构化属性召回相关记忆，可选联查普通 ALLOW 笔记。 */
+    MEMORY_RECALL,
+
+    /** 写入或按 memoryKey 原位更新一条记忆，支持取代旧记忆与重复提示。 */
+    MEMORY_REMEMBER,
+
+    /** 软标记一条记忆为已过时或已取代，绝不物理删除。 */
+    MEMORY_FORGET,
 }
 
 /** 定义工具执行前需要的用户确认强度。 */
@@ -136,6 +148,10 @@ data class AgentPrincipal(
     val allowedNoteIds: Set<ObjectId>? = null,
     /** 单次工具调用最大返回或修改条目数。 */
     val maxItemsPerCall: Int = 100,
+    /** 是否允许对非删除/导出类写入工具免审批直接落盘（仍遵守 AiAccessPolicy 与加密审计）。 */
+    val trustedDirectWrite: Boolean = false,
+    /** 可选记忆作用域白名单（例如仅限 `global` 与指定项目）；为空表示全域记忆互通。 */
+    val allowedScopes: Set<String>? = null,
 ) {
     init {
         require(principalId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "Agent principal ID 格式无效" }

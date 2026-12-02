@@ -122,6 +122,14 @@ internal class DesktopAgentReadService(
                 externalPage(tags.map { CanonicalJson.format.encodeToJsonElement(TagDefinition.serializer(), it) }, limit, offset)
             }
             AgentToolName.SUGGEST_PROPERTIES -> schema.effectiveProperties(requireNotNull(target).snapshot.payload)
+            AgentToolName.MEMORY_BOOTSTRAP -> DesktopMemoryQueryService(session, principal).bootstrap(args).first
+            AgentToolName.MEMORY_RECALL -> DesktopMemoryQueryService(session, principal).recall(
+                args = args,
+                vectorHits = session.searchSemanticVectorsOrEmpty(
+                    queryText = ExternalToolArguments.string(args, "query").orEmpty(),
+                    allowedNoteIds = principal.allowedNoteIds,
+                ),
+            ).first
             else -> throw ExternalCallException("tool_unavailable")
         }
     }

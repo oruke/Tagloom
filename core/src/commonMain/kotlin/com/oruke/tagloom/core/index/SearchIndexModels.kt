@@ -5,6 +5,7 @@ import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagId
+import kotlinx.serialization.Serializable
 
 /** 定义索引中稳定保存的链接类型。 */
 object IndexLinkTypes {
@@ -21,6 +22,7 @@ object IndexLinkTypes {
 /**
  * 描述一条从当前笔记指向目标笔记或 Block 的索引链接。
  */
+@Serializable
 data class IndexedNoteLink(
     /** 发出链接的 Block；属性级链接为空。 */
     val sourceBlockId: BlockId?,
@@ -35,6 +37,7 @@ data class IndexedNoteLink(
 /**
  * 描述已确认 Note 快照投影出的完整索引文档。
  */
+@Serializable
 data class NoteIndexDocument(
     /** 权威 Note 对象标识。 */
     val noteId: ObjectId,
@@ -59,6 +62,7 @@ data class NoteIndexDocument(
 )
 
 /** 描述属性精确匹配过滤条件。 */
+@Serializable
 data class PropertyIndexFilter(
     /** 待匹配属性。 */
     val propertyId: PropertyId,
@@ -69,6 +73,7 @@ data class PropertyIndexFilter(
 /**
  * 描述全文、标签和属性组合查询。
  */
+@Serializable
 data class SearchIndexQuery(
     /** 用户全文输入；空白表示不启用全文条件。 */
     val text: String = "",
@@ -95,6 +100,7 @@ data class SearchIndexQuery(
 }
 
 /** 描述一条全文或结构化查询命中。 */
+@Serializable
 data class SearchIndexHit(
     /** 命中的 Note 对象标识。 */
     val noteId: ObjectId,
@@ -109,6 +115,7 @@ data class SearchIndexHit(
 )
 
 /** 描述一条指向指定 Note 或 Block 的反向链接。 */
+@Serializable
 data class BacklinkIndexHit(
     /** 发出链接的笔记。 */
     val sourceNoteId: ObjectId,
@@ -123,6 +130,7 @@ data class BacklinkIndexHit(
 )
 
 /** 描述索引覆盖到的权威状态边界。 */
+@Serializable
 data class SearchIndexCheckpoint(
     /** 已完成投影的 manifest 修订标识。 */
     val manifestRevision: String,
@@ -136,6 +144,7 @@ data class SearchIndexCheckpoint(
 }
 
 /** 描述索引全量重建进度。 */
+@Serializable
 data class SearchIndexRebuildProgress(
     /** 已完成投影的文档数量。 */
     val completed: Int,

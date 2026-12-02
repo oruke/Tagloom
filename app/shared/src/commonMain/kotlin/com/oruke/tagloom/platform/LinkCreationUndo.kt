@@ -1,8 +1,10 @@
 package com.oruke.tagloom.platform
 
 import com.oruke.tagloom.core.model.*
+import kotlinx.serialization.Serializable
 
 /** 解锁会话内保存的链接创建撤销上下文，不落明文临时文件或系统 SavedState。 */
+@Serializable
 data class LinkCreationUndo(
     /** 新建或复用的链接身份。 */
     val linkId: ObjectId,
@@ -19,6 +21,7 @@ data class LinkCreationUndo(
 )
 
 /** 返回撤销后确认的来源，以及实际写成 tombstone 的链接身份。 */
+@Serializable
 data class LinkCreationUndoResult(
     /** 更新后的来源，来源已删除或引用已消失时为空。 */
     val source: WorkspaceNote?,

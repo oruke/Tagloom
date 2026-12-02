@@ -240,6 +240,7 @@ internal fun AgentWorkspaceScreen(
                             }
                             AgentMessageList(
                                 messages = entry?.thread?.messages.orEmpty(),
+                                pendingUserMessage = controller.pendingUserMessageForSelected,
                                 compactions = entry?.thread?.compactions.orEmpty(),
                                 activeCompactionId = entry?.thread?.activeCompactionId,
                                 liveProgress = liveForSelected,

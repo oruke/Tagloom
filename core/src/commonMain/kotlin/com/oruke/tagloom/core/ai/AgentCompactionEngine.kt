@@ -211,7 +211,7 @@ object AgentCompactionEngine {
         appendLine("【已浓缩早期轮次（共 ${foldedMessages.size} 条消息，修剪 $foldedToolCount 次只读工具长输出）】")
         foldedMessages.takeLast(8).forEach { msg ->
             msg.sources.forEach { src ->
-                foldedSources.putIfAbsent("${src.noteId.value}:${src.blockId?.value.orEmpty()}", src)
+                foldedSources.getOrPut("${src.noteId.value}:${src.blockId?.value.orEmpty()}") { src }
             }
             val rolePrefix = if (msg.role == AiChatRole.USER) "用户诉求" else "阶段结论"
             val snippet = msg.content.lineSequence()

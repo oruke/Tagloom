@@ -8,11 +8,14 @@ import com.oruke.tagloom.core.index.NoteIndexDocument
 import com.oruke.tagloom.core.index.PropertyIndexFilter
 import com.oruke.tagloom.core.index.SearchIndexCheckpoint
 import com.oruke.tagloom.core.index.SearchIndexQuery
+import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagId
 import com.oruke.tagloom.index.jvm.JvmSqliteIndexEngine
+import com.oruke.tagloom.index.sqlite.EncryptedSqliteConnectionFactory
+import com.oruke.tagloom.index.sqlite.SqliteIndexSchemaMismatchException
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.io.path.deleteIfExists
@@ -151,6 +154,88 @@ class JvmSqliteIndexEngineTest {
         } finally {
             index.close()
         }
+    }
+
+    /** 验证旧版 schema v2 索引（缺少 ai_access_policy 列）先报版本不兼容而非缺列 SQL 错误，并支持删库重建。 */
+    @Test
+    fun rejectsLegacySchemaV2DatabaseBeforeExecutingNewDdl() = runBlocking {
+        val database = Files.createTempDirectory("tagloom-index-legacy-v2").resolve("local.sqlite")
+        val seedKey = indexKey(61)
+        EncryptedSqliteConnectionFactory.open(database, seedKey).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE index_meta(
+                        meta_key TEXT PRIMARY KEY NOT NULL,
+                        meta_value TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    """
+                    CREATE TABLE note_documents(
+                        note_id TEXT PRIMARY KEY NOT NULL,
+                        revision TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        body_text TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute("INSERT INTO index_meta(meta_key, meta_value) VALUES('schema_version', '2')")
+            }
+        }
+        seedKey.destroy()
+
+        val staleOpenKey = indexKey(61)
+        assertFailsWith<SqliteIndexSchemaMismatchException> {
+            JvmSqliteIndexEngine.open(database, staleOpenKey)
+        }
+        assertTrue(staleOpenKey.isDestroyed)
+
+        database.deleteIfExists()
+        val rebuilt = JvmSqliteIndexEngine.open(database, indexKey(61))
+        try {
+            rebuilt.rebuild(listOf(sourceDocument()), SearchIndexCheckpoint("manifest-v3", 1))
+            val hits = rebuilt.search(
+                SearchIndexQuery(
+                    text = "searchable-word",
+                    allowedAiPolicies = setOf(AiAccessPolicy.ALLOW),
+                ),
+            )
+            assertEquals(listOf(ObjectId("source-note")), hits.map { it.noteId })
+        } finally {
+            rebuilt.close()
+        }
+    }
+
+    /** 验证包含旧业务表但缺少 index_meta 元数据表的索引同样稳定抛出版本不兼容异常。 */
+    @Test
+    fun rejectsDatabaseWithTablesButMissingIndexMeta() = runBlocking {
+        val database = Files.createTempDirectory("tagloom-index-missing-meta").resolve("local.sqlite")
+        val seedKey = indexKey(62)
+        EncryptedSqliteConnectionFactory.open(database, seedKey).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE note_documents(
+                        note_id TEXT PRIMARY KEY NOT NULL,
+                        revision TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        body_text TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+        seedKey.destroy()
+
+        val openKey = indexKey(62)
+        assertFailsWith<SqliteIndexSchemaMismatchException> {
+            JvmSqliteIndexEngine.open(database, openKey)
+        }
+        assertTrue(openKey.isDestroyed)
     }
 
     /** 构造包含全文、标签、属性和 Block 级出链的源文档。 */

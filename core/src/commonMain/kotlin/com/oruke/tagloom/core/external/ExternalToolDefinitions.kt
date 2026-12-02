@@ -144,6 +144,68 @@ object ExternalToolDefinitions {
         entry(AgentToolName.DELETE_NOTE, "delete_note", "凭 expectedRevision 创建 tombstone；默认隐藏，持有者二次确认。",
             mapOf("noteId" to id, "expectedRevision" to text()), listOf("noteId", "expectedRevision"),
             readOnly = false, destructive = true),
+        entry(
+            AgentToolName.MEMORY_BOOTSTRAP,
+            "memory_bootstrap",
+            "新会话冷启动加载所有有效「核心常驻」记忆正文、可选当前项目作用域下的高优记忆摘要及紧凑记忆目录。",
+            mapOf(
+                "scope" to shortText(),
+                "maxCoreItems" to intRange(1, 50, 20),
+                "maxScopeSummaryItems" to intRange(0, 50, 15),
+                "includeCatalog" to bool(true),
+            ),
+        ),
+        entry(
+            AgentToolName.MEMORY_RECALL,
+            "memory_recall",
+            "按自然语言查询与作用域/分类/层级召回相关记忆（开启 Embedding 时自动融合语义向量与 FTS5 排名），可选联查普通 ALLOW 笔记。",
+            mapOf(
+                "query" to shortText(),
+                "scope" to shortText(),
+                "category" to enumOf("preference", "fact", "decision", "lesson", "project", "person"),
+                "tiers" to stringArray(3),
+                "includeInactive" to bool(false),
+                "includeNotes" to bool(false),
+                "limit" to intRange(1, 50, 10),
+            ),
+            listOf("query"),
+        ),
+        entry(
+            AgentToolName.MEMORY_REMEMBER,
+            "memory_remember",
+            "向 Tagloom 写入或更新一条长期记忆；支持稳定 memoryKey 原位更新、supersedesMemoryId 取代旧记忆并建双链、本地重复提示，严禁存入明文密码或 API Key。",
+            mapOf(
+                "title" to shortText(),
+                "content" to text(),
+                "memoryKey" to shortText(),
+                "noteId" to id,
+                "expectedRevision" to shortText(),
+                "category" to enumOf("preference", "fact", "decision", "lesson", "project", "person"),
+                "scope" to shortText(),
+                "tier" to enumOf("core", "regular", "ephemeral"),
+                "importance" to enumOf("high", "medium", "low"),
+                "tags" to stringArray(20),
+                "sourceAgent" to shortText(),
+                "supersedesMemoryId" to id,
+                "relatedNoteIds" to tagIds,
+                "mode" to enumOf("replace", "append"),
+            ),
+            listOf("title", "content"),
+            readOnly = false,
+        ),
+        entry(
+            AgentToolName.MEMORY_FORGET,
+            "memory_forget",
+            "软标记一条记忆为已过时（outdated）或已取代（superseded）并记录原因，绝不物理删除，可随时恢复。",
+            mapOf(
+                "noteId" to id,
+                "memoryKey" to shortText(),
+                "reason" to shortText(),
+                "status" to enumOf("outdated", "superseded"),
+                "supersededByNoteId" to id,
+            ),
+            readOnly = false,
+        ),
     )
 
     /**
@@ -171,4 +233,35 @@ object ExternalToolDefinitions {
 
     /** @return 有界字符串参数 Schema；正文大小另由传输层与业务层限制。 */
     private fun text(): JsonObject = buildJsonObject { put("type", "string"); put("maxLength", 1_000_000) }
+
+    /** @return 短文本元数据参数 Schema（标题、作用域、记忆键等）。 */
+    private fun shortText(): JsonObject = buildJsonObject { put("type", "string"); put("maxLength", 512) }
+
+    /** @return 固定枚举字符串参数 Schema。 */
+    private fun enumOf(vararg values: String): JsonObject = buildJsonObject {
+        put("type", "string")
+        put("enum", JsonArray(values.map(::JsonPrimitive)))
+    }
+
+    /** @return 布尔开关参数 Schema。 */
+    private fun bool(default: Boolean): JsonObject = buildJsonObject {
+        put("type", "boolean")
+        put("default", default)
+    }
+
+    /** @return 有界整数参数 Schema。 */
+    private fun intRange(min: Int, max: Int, default: Int): JsonObject = buildJsonObject {
+        put("type", "integer")
+        put("minimum", min)
+        put("maximum", max)
+        put("default", default)
+    }
+
+    /** @return 有界字符串数组参数 Schema。 */
+    private fun stringArray(maxItems: Int): JsonObject = buildJsonObject {
+        put("type", "array")
+        put("items", shortText())
+        put("maxItems", maxItems)
+        put("uniqueItems", true)
+    }
 }

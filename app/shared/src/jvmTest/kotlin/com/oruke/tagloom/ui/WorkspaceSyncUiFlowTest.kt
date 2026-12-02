@@ -83,7 +83,7 @@ class WorkspaceSyncUiFlowTest {
                             onAllNodesWithText("设置").fetchSemanticsNodes().isNotEmpty()
                         }
                         onNode(hasText("设置") and hasClickAction()).performClick()
-                        onNodeWithText("管理工作区模式").performScrollTo().performClick()
+                        onNodeWithTag("settings_nav_sync").performClick()
                         waitUntil(timeoutMillis = 20_000) {
                             onAllNodesWithText("保留的版本").fetchSemanticsNodes().isNotEmpty()
                         }

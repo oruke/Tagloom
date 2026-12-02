@@ -44,7 +44,7 @@ private fun InlineMark.toSpanStyle(): SpanStyle? = when (type) {
     InlineMarkTypes.STRIKETHROUGH -> SpanStyle(textDecoration = TextDecoration.LineThrough)
     InlineMarkTypes.CODE -> SpanStyle(
         fontFamily = FontFamily.Monospace,
-        background = Color(0xFFE4ECE9),
+        background = Color(0x2271717A),
     )
     InlineMarkTypes.HIGHLIGHT -> SpanStyle(
         background = inlineHighlightColor(attributes[InlineMarkAttributes.COLOR_TOKEN]),
@@ -53,7 +53,7 @@ private fun InlineMark.toSpanStyle(): SpanStyle? = when (type) {
         color = inlineTextColor(attributes[InlineMarkAttributes.COLOR_TOKEN]),
     )
     InlineMarkTypes.LINK -> SpanStyle(
-        color = Color(0xFF006B5F),
+        color = Color(0xFF4F46E5),
         textDecoration = TextDecoration.Underline,
     )
     else -> null

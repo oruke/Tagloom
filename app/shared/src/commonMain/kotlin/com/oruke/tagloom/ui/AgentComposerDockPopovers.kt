@@ -1,7 +1,6 @@
 package com.oruke.tagloom.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -146,10 +146,10 @@ internal fun AgentContextMeterPopover(
     onManualCompact: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isDark = isSystemInDarkTheme()
-    val segSysColor = if (isDark) Color(0xFF7EA39C) else Color(0xFF607873)
-    val segToolsColor = if (isDark) Color(0xFF4ECBB9) else Color(0xFF007D6E)
-    val segMsgColor = if (isDark) Color(0xFF7CAAF7) else Color(0xFF2C66B8)
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val segSysColor = if (isDark) Color(0xFF8E90A0) else Color(0xFF71717A)
+    val segToolsColor = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+    val segMsgColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
 
     TagloomDropdownMenu(
         expanded = expanded,

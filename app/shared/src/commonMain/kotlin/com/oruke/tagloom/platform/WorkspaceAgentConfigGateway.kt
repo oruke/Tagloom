@@ -9,10 +9,12 @@ import com.oruke.tagloom.core.ai.AiProviderConnection
 import com.oruke.tagloom.core.ai.AiRemoteModelInfo
 import com.oruke.tagloom.core.ai.AiToolProbeResult
 import com.oruke.tagloom.core.ai.WorkspaceConfig
+import kotlinx.serialization.Serializable
 
 /**
  * 描述单个 Provider 连接在当前设备上的脱敏凭据就绪状态，绝不向 UI 暴露原始密钥文本。
  */
+@Serializable
 enum class WorkspaceAgentCredentialStatus {
     /** 本机免密模式（无需 API Key）。 */
     READY_NONE,
@@ -39,6 +41,7 @@ enum class WorkspaceAgentCredentialStatus {
 /**
  * 传递给共享 UI 的脱敏工作区 Agent 配置视图（所有连接的 `syncedApiKey` 均已擦除为 `null`）。
  */
+@Serializable
 data class WorkspaceAgentConfigSnapshot(
     /** 已擦除 `syncedApiKey` 的安全工作区配置对象。 */
     val config: WorkspaceConfig,
@@ -48,11 +51,14 @@ data class WorkspaceAgentConfigSnapshot(
     val supportsEnvironmentVariables: Boolean,
     /** 当前工作区是否处于只读恢复模式。 */
     val readOnly: Boolean = false,
+    /** 当前设备本机系统凭据库是否已保存联网搜索服务 API Key（绝不回显明文）。 */
+    val hasWebSearchApiKey: Boolean = false,
 )
 
 /**
  * 描述用户在「Agent 与模型」设置页新建或编辑单个 API 连接时提交的表单草稿。
  */
+@Serializable
 data class WorkspaceConnectionSaveDraft(
     /** 编辑既有连接时的稳定 `connectionId`；新建连接时为空，由网关生成不透明 ID。 */
     val connectionId: String? = null,
@@ -134,12 +140,24 @@ interface WorkspaceAgentConfigGateway {
     suspend fun deleteModel(modelCompositeId: String): WorkspaceAgentConfigSnapshot
 
     /**
-     * 保存自动上下文压缩（`80% / 16%`）与单轮安全护栏偏好。
+     * 保存自动上下文压缩（`80% / 16%`）、知识来源模式、联网搜索引擎与单轮安全护栏偏好。
      *
      * @param preferences 待保存的完整偏好参数。
      * @return 更新后的脱敏配置快照。
      */
     suspend fun savePreferences(preferences: AiAgentPreferences): WorkspaceAgentConfigSnapshot
+
+    /**
+     * 保存或清除本机隔离存储中的联网搜索服务 API Key（如 Tavily / Brave / SearXNG 令牌），绝不写入工作区明文。
+     *
+     * @param newApiKeyInput 新输入的 API Key；当 [clearSaved] 为真时忽略。
+     * @param clearSaved 为真时删除已保存的搜索 API Key。
+     * @return 更新后的脱敏配置快照。
+     */
+    suspend fun saveWebSearchApiKey(
+        newApiKeyInput: String,
+        clearSaved: Boolean = false,
+    ): WorkspaceAgentConfigSnapshot = load()
 
     /**
      * 对已保存连接或未保存表单草稿执行真实连通性与认证测试。

@@ -21,10 +21,15 @@ object ExternalToolRequestFactory {
         }
         ExternalToolArguments.opaque(requestId)
         val noteId = ExternalToolArguments.string(arguments, "noteId")?.let(ExternalToolArguments::opaque)
+        val supersedesMemoryId = ExternalToolArguments.string(arguments, "supersedesMemoryId")?.let(ExternalToolArguments::opaque)
+        val supersededByNoteId = ExternalToolArguments.string(arguments, "supersededByNoteId")?.let(ExternalToolArguments::opaque)
         listOf("blockId", "tagId", "queryId").forEach { key ->
             ExternalToolArguments.string(arguments, key)?.let(ExternalToolArguments::opaque)
         }
         ExternalToolArguments.strings(arguments, "tagIds", 10).forEach(ExternalToolArguments::opaque)
+        ExternalToolArguments.strings(arguments, "relatedNoteIds", 10).forEach(ExternalToolArguments::opaque)
+        ExternalToolArguments.strings(arguments, "tags", 20)
+        ExternalToolArguments.strings(arguments, "tiers", 3)
         arguments["customTagId"]?.let { element ->
             if (element != JsonNull) {
                 val primitive = element as? JsonPrimitive ?: throw ExternalCallException("invalid_arguments")
@@ -50,12 +55,25 @@ object ExternalToolRequestFactory {
             AgentToolName.GET_TAGS, AgentToolName.GET_BACKLINKS, AgentToolName.GET_SAVED_QUERIES,
             AgentToolName.RUN_SAVED_QUERY, AgentToolName.SUGGEST_TAGS,
         )
-        val count = if (paginated) ExternalToolArguments.integer(arguments, "limit", 20, 1..100) else 1
+        val count = when {
+            paginated -> ExternalToolArguments.integer(arguments, "limit", 20, 1..100)
+            tool == AgentToolName.MEMORY_RECALL -> ExternalToolArguments.integer(arguments, "limit", 10, 1..50)
+            tool == AgentToolName.MEMORY_BOOTSTRAP -> ExternalToolArguments.integer(arguments, "maxCoreItems", 20, 1..50)
+            else -> 1
+        }
         ExternalToolArguments.integer(arguments, "offset", 0, 0..1_000_000)
+        if (tool == AgentToolName.MEMORY_BOOTSTRAP) {
+            ExternalToolArguments.integer(arguments, "maxScopeSummaryItems", 15, 0..50)
+        }
+        val targets = buildSet {
+            noteId?.let { add(ObjectId(it)) }
+            supersedesMemoryId?.let { add(ObjectId(it)) }
+            supersededByNoteId?.let { add(ObjectId(it)) }
+        }
         return AgentToolRequest(
             requestId = requestId,
             tool = tool,
-            targetNoteIds = noteId?.let { setOf(ObjectId(it)) }.orEmpty(),
+            targetNoteIds = targets,
             itemCount = count,
             arguments = arguments,
         )

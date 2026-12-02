@@ -71,8 +71,8 @@ Tagloom 是一个本地优先、端到端加密的个人知识系统。它以加
 | 工作区模式与恢复 | 完整加密备份、流式 HTTP、版本条件发布、本机设备保护凭据 | 共享欢迎页支持两种模式新建与恢复；服务器模式自动合并远端后发布，本机 PIN、解锁槽和设备凭据独立保留 |
 | Android | 私有工作区、Keystore、SQLCipher、Ktor 与共享 App | 支持创建、锁定/解锁、PIN、索引重建、密文备份恢复与主密钥轮换 |
 | iOS | 共享 UI 与三项能力契约可交叉编译 | 平台能力工厂为 `TODO`，需 macOS/Xcode 验证 |
-| API/CLI/MCP | `app:automation` 提供回环 API、可执行 CLI 与官方 SDK stdio MCP，业务复用客户端会话 | Windows 桌面显式启用 API；CLI/MCP 使用独立会话授权，写入需持有者确认；[使用说明](./docs/local-automation.md) |
-| AI Agent / 向量 | 内置自有 `AgentHarness`、三协议流式适配器、`AiAccessPolicy` 三态门禁、`WORKSPACE_CONFIG` / `AGENT_THREAD` 加密同步、双方位共享原位 Diff、`StatsPills` / `ContextMeter` 与 `80%` 两阶段压缩已实现；可重建向量与混合排序仍为领域契约 | JVM Desktop 与 Android 共用全屏会话、右侧伴随栏/窄屏抽屉、选区/块手柄挂载与提案原子确认（[设计说明](./docs/agent-design.md)）；向量数据库尚未接入 |
+| API/CLI/MCP 与常驻 Daemon | `app:desktopApp` 提供独立无头常驻 `tagloom-daemon`（桌面唯一工作区宿主 + 后台双向同步），桌面 GUI 转为本机回环瘦客户端并支持托盘保活；`app:automation` 提供回环/受控反代 REST API、可执行 CLI、stdio MCP 与 Streamable HTTP MCP（`/mcp`），支持 DPAPI 保护的持久化可撤销 Agent Token 与全库受信任直写 | 桌面「设置 → 外部接入与常驻守护进程」可一键签发/吊销持久 Token 并热配置反代 Host 白名单；完整接入指南见 [Agent 记忆中心接入指南](./docs/agent-memory-setup.md) 与 [本机自动化说明](./docs/local-automation.md) |
+| AI Agent / 记忆中心 / 向量 | 内置自有 `AgentHarness`（四协议流式适配、`AiAccessPolicy` 三态门禁、`WORKSPACE_CONFIG` / `AGENT_THREAD` 加密同步、原位 Diff、`80%` 两阶段压缩）、内置 `记忆` 笔记类型与 4 个高阶语义记忆工具（`memory_bootstrap` / `memory_recall` / `memory_remember` / `memory_forget`）、加密 SQLite 派生向量表 `note_vectors` 与可选 Embedding（OpenAI 兼容 / 本地 Ollama / Gemini 原生）混合 RRF 检索已实现 | JVM Desktop 与 Android 共用全屏会话、右侧伴随栏、侧栏 `记忆中心` Database 视图与一键整理去重（[Agent 设计](./docs/agent-design.md)、[记忆中心设计](./docs/agent-memory-center-design.md)）；外部 Agent 通用 Skill 位于 [tagloom-memory SKILL](./docs/skills/tagloom-memory/SKILL.md) |
 
 ## 架构
 

@@ -2,6 +2,7 @@ package com.oruke.tagloom.core.vector
 
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import kotlinx.serialization.Serializable
 
 /** 描述由已确认 Block 派生且可删除重建的 embedding。 */
 data class BlockEmbedding(
@@ -24,6 +25,7 @@ data class BlockEmbedding(
 }
 
 /** 描述一个 Block 级向量查询命中。 */
+@Serializable
 data class VectorSearchHit(
     /** 命中 Note ID。 */
     val noteId: ObjectId,

@@ -2173,6 +2173,25 @@ BaseTable 边界：BaseTable 的局部过滤 / 排序与局部 RowId / ColumnId 
 
 ---
 
+## ADR-018：Tagloom Agent 记忆中心、常驻 Daemon 宿主、Streamable HTTP MCP 与混合向量召回
+
+**状态**：Accepted（设计已定稿，按三阶段实施落地；完整规约见 [Agent 记忆中心设计方案](docs/agent-memory-center-design.md)）。
+
+**背景**：Tagloom 已具备内置 `AgentHarness`、本机回环 API / CLI / stdio MCP、`AiAccessPolicy` 与加密双向同步，但用作多 Agent 长期记忆中心存在四类结构性缺口：（1）外部写入强制每次 CLI 手动审批且 Token 绑定单次解锁会话，重启即失效；（2）桌面 GUI 进程兼任唯一宿主，关窗即锁库断连，且无法在无头环境或远程 SSH 开发机上低摩擦接入；（3）仅靠底层笔记工具读写记忆需要多轮 schema 查询且缺少去重、取代与核心记忆冷启动语义；（4）纯关键词 `AND` 搜索对同义回忆存在漏召回，尚未接通已预留的 `HybridSearchService`。
+
+**决定**：
+
+- **内置「记忆」笔记类型与「记忆中心」隔离**：在主工作区内置受保护笔记类型 `记忆`（`builtin-memory-note-type`，继承根 `Note`）及层级/分类/作用域/状态/`memoryKey`/来源 Agent/重要度 7 项属性，复用加密快照、Change DAG 历史、双链与双向密文同步；高频读命中统计仅存于可重建派生表。侧栏增设防误删「记忆中心」Database 投影页，并默认将「记忆」排除出「最近笔记」。
+- **四项高层语义工具、持久 Token 与分层写入策略**：新增 `memory_bootstrap`、`memory_recall`、`memory_remember`、`memory_forget` 跨 MCP / CLI / 内置 Agent 共享；引入本机安全存储的可撤销持久 Agent Token、`allowedScopes` 作用域白名单与 `trustedDirectWrite` 受信任直写开关（允许授权外部 Agent 免审批直写「记忆」与 `ALLOW` 笔记，全程经 `TransactionCoordinator` 与加密审计；`REFERENCE_ONLY` / `LOCKED` 仍硬拦截，`delete_note` / `export_note` 保持二次确认）。内置 `AgentHarness` 自动注入核心常驻记忆（无痕仅读不写）、写记忆直落带轨迹入口、改普通笔记保留原位 Diff。
+- **常驻 `tagloom-daemon` 唯一宿主 + Desktop 客户端化 + Streamable HTTP MCP**：将工作区单写入者宿主收敛至独立无头 `tagloom-daemon`（支持开机自启/按需拉起、无 PIN 工作区 DPAPI 自动解锁、后台自动密文双向同步），Desktop GUI 通过 `DaemonWorkspaceGateway` 经本机 HTTP + SSE 连接 Daemon（Android 保持进程内宿主）。Daemon 原生提供标准 Streamable HTTP MCP（`/mcp`），默认仅监听回环并支持经 SSH 隧道 / Tailscale / HTTPS 反代或显式 TLS 安全服务局域网与远程 SSH 开发机；自部署同步 `server` 继续严格零知识只存密文。
+- **可重建加密 SQLite 向量索引与混合召回**：在 AI 设置新增可选 Embedding 模型配置（云端 API 或本机 Ollama），在加密 SQLite 派生索引增加可重建 `note_vectors` 表并接入 `HybridSearchService` 做 RRF 融合；严格仅对 `ALLOW` 笔记建向量并在策略收紧时立即清理，未配置时无缝回退增强 FTS5 + 结构化过滤。
+
+**取舍**：将桌面宿主重构为常驻 Daemon + GUI 客户端增加了本机 IPC 代理层，但彻底消除了租约交接竞态与关窗断连，并使本地、局域网与远程 SSH Agent 共享同一受控入口；记忆作为主工作区内置笔记类型兼顾人机共读、双链与现成密文同步，通过「最近笔记」过滤与独立「记忆中心」化解噪声；后台不偷跑 LLM 自动整理，改以确定性 `memoryKey` upsert、本地相似提示与按需内置 Agent 梳理控制成本与可预测性。
+
+**验证**：内置 `记忆` schema 新旧工作区迁移、4 项语义记忆工具事务/去重/取代/软失效、持久化 Token 跨重启与锁库拦截、受信任直写与 `AiAccessPolicy` 硬隔离、无头 Daemon 独立运行与 Desktop 客户端实时同步、Streamable HTTP MCP 远程协议验收，以及可选 Embedding 加密向量召回与策略收紧即清除。
+
+---
+
 # 28. 非功能约束
 
 以下指标是 MVP 设计预算，不是未经测量的市场承诺。发布前必须在约定参考设备上建立自动化基准并记录结果。

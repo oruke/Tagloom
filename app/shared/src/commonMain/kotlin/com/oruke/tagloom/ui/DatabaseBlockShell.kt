@@ -1,5 +1,6 @@
 package com.oruke.tagloom.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -249,7 +250,8 @@ private fun DatasetToolbar(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
                     shadowElevation = 8.dp,
                 ) {
                     DatasetFieldMenuContent(controller, view, onToggleField, onMoveField)

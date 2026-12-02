@@ -1,23 +1,28 @@
 package com.oruke.tagloom.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -25,29 +30,43 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.oruke.tagloom.core.ai.AiProtocolKind
 import kotlinx.coroutines.CoroutineScope
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
 /**
- * 渲染工作区「Agent 与模型」独立二级设置页，纵向整合 API 连接与密钥分层存储、
- * 模型上下文窗口与工具调用实测、以及 80% 自动压缩与默认护栏参数。
+ * 标识「AI 与模型」设置面板内的顶部分段子页。
+ */
+private enum class AgentSettingsSubTab {
+    /** 服务商连接与模型列表主工作区（Cherry Studio 风格）。 */
+    PROVIDERS_AND_MODELS,
+
+    /** 默认模型、检索范围、80% 自动压缩与单轮护栏偏好。 */
+    PREFERENCES,
+}
+
+/**
+ * 渲染工作区「AI 与模型」设置面板，采用「服务商与模型 / Agent 偏好」轻量分段架构。
  *
  * @param controller 已解锁会话的 Agent 配置状态与异步动作控制器。
  * @param coroutineScope 宿主会话协程作用域，确保表单提交跨越局部重组。
- * @param onBack 返回上一级工作区设置页面。
+ * @param onBack 独立页面模式下返回上一级的回调。
+ * @param embeddedInModal 是否内嵌在设置中心双栏模态窗内；为真时省略重复的顶部返回栏。
  */
 @Composable
 internal fun AgentSettingsScreen(
     controller: WorkspaceAgentSettingsController,
     coroutineScope: CoroutineScope,
     onBack: () -> Unit,
+    embeddedInModal: Boolean = false,
 ) {
     LaunchedEffect(controller) {
         controller.ensureLoaded()
     }
 
+    var activeTab by remember { mutableStateOf(AgentSettingsSubTab.PROVIDERS_AND_MODELS) }
     val snapshot = controller.snapshot
     val isAnyOperationActive = controller.busy ||
         controller.testingConnection ||
@@ -59,107 +78,113 @@ internal fun AgentSettingsScreen(
         color = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxSize()) {
-            TextButton(
-                onClick = onBack,
-                modifier = Modifier.padding(start = 12.dp, top = 8.dp).testTag("agent_settings_back"),
-            ) {
-                Icon(
-                    painterResource(Res.drawable.ic_arrow_back),
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp).size(18.dp),
-                )
-                Text(stringResource(Res.string.agent_settings_back))
+            if (!embeddedInModal) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(32.dp).testTag("agent_settings_back"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_arrow_back),
+                            contentDescription = stringResource(Res.string.agent_settings_back),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(Res.string.agent_settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             if (isAnyOperationActive) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
-            Column(
+            // 顶部子页分段栏与简短说明
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .widthIn(max = 860.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painterResource(Res.drawable.ic_bulb),
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        stringResource(Res.string.agent_settings_title),
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                }
-
-                Text(
-                    stringResource(Res.string.agent_settings_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                TagloomSegmentedControl(
+                    options = listOf(
+                        Triple(
+                            AgentSettingsSubTab.PROVIDERS_AND_MODELS,
+                            stringResource(Res.string.agent_tab_providers),
+                            "agent_tab_providers",
+                        ),
+                        Triple(
+                            AgentSettingsSubTab.PREFERENCES,
+                            stringResource(Res.string.agent_tab_preferences),
+                            "agent_tab_preferences",
+                        ),
+                    ),
+                    selected = activeTab,
+                    onSelect = { activeTab = it },
                 )
+            }
 
-                controller.statusCode?.let { code ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = MaterialTheme.shapes.small,
+            controller.statusCode?.let { code ->
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    TagloomInlineBanner(
+                        text = localizedAgentStatus(code),
+                        isError = false,
                         modifier = Modifier
-                            .fillMaxWidth()
                             .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag("agent_settings_status_banner"),
-                    ) {
-                        Text(
-                            text = localizedAgentStatus(code),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    )
                 }
+            }
 
-                controller.errorCode?.let { code ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        shape = MaterialTheme.shapes.small,
+            controller.errorCode?.let { code ->
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    TagloomInlineBanner(
+                        text = localizedAgentError(code),
+                        isError = true,
                         modifier = Modifier
-                            .fillMaxWidth()
                             .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag("agent_settings_error_banner"),
-                    ) {
-                        Text(
-                            text = localizedAgentError(code),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (snapshot != null) {
+                when (activeTab) {
+                    AgentSettingsSubTab.PROVIDERS_AND_MODELS -> {
+                        AgentConnectionSettingsSection(
+                            snapshot = snapshot,
+                            controller = controller,
+                            coroutineScope = coroutineScope,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                     }
-                }
 
-                if (snapshot != null) {
-                    AgentConnectionSettingsSection(
-                        snapshot = snapshot,
-                        controller = controller,
-                        coroutineScope = coroutineScope,
-                    )
-
-                    AgentModelContextSettingsSection(
-                        snapshot = snapshot,
-                        controller = controller,
-                        coroutineScope = coroutineScope,
-                    )
-
-                    AgentPreferencesSettingsSection(
-                        snapshot = snapshot,
-                        controller = controller,
-                        coroutineScope = coroutineScope,
-                    )
+                    AgentSettingsSubTab.PREFERENCES -> {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            AgentPreferencesSettingsSection(
+                                snapshot = snapshot,
+                                controller = controller,
+                                coroutineScope = coroutineScope,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -179,27 +204,27 @@ internal fun AgentStatusBadge(
     highlighted: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    TagloomMetaPill(
+        text = text,
+        accent = highlighted,
         modifier = modifier.semantics(mergeDescendants = true) {},
-        shape = MaterialTheme.shapes.extraSmall,
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        contentColor = if (highlighted) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-        )
-    }
+    )
 }
+
+/**
+ * 将底层流式协议枚举转换为界面展示的紧凑中文或英文名称。
+ *
+ * @return 本地化协议标签文本。
+ */
+@Composable
+internal fun AiProtocolKind.localizedProtocolLabel(): String = stringResource(
+    when (this) {
+        AiProtocolKind.OPENAI_RESPONSES -> Res.string.agent_protocol_responses
+        AiProtocolKind.OPENAI_CHAT_COMPLETIONS -> Res.string.agent_protocol_chat_completions
+        AiProtocolKind.GEMINI_NATIVE -> Res.string.agent_protocol_gemini_native
+        AiProtocolKind.ANTHROPIC_MESSAGES -> Res.string.agent_protocol_anthropic_messages
+    },
+)
 
 /**
  * 将控制器产出的非敏感成功状态码转换为当前语言资源文本。

@@ -33,6 +33,8 @@ data class AiToolCall(
     val name: String,
     /** 工具入参的原始 JSON 文本。 */
     val argumentsJson: String,
+    /** Gemini 2.5/3 等原生协议在工具调用轮次返回的不透明思考签名；多步工具回传时必须原样带回。 */
+    val thoughtSignature: String? = null,
 )
 
 /**
@@ -284,6 +286,7 @@ class AiProviderException(
 /**
  * 描述从 Provider `/models` 端点拉取到的候选模型元数据。
  */
+@Serializable
 data class AiRemoteModelInfo(
     /** 远端原始 `modelId`。 */
     val modelId: String,
@@ -298,6 +301,7 @@ data class AiRemoteModelInfo(
 /**
  * 描述一次 API 连接可达性与认证测试的脱敏结果。
  */
+@Serializable
 data class AiConnectionTestResult(
     /** 端点是否成功响应并完成认证校验。 */
     val reachable: Boolean,
@@ -310,6 +314,7 @@ data class AiConnectionTestResult(
 /**
  * 描述一次无笔记最小函数调用实测（`probeToolCalling`）的验证结果。
  */
+@Serializable
 data class AiToolProbeResult(
     /** 模型是否真正返回了预期的结构化函数调用。 */
     val supported: Boolean,

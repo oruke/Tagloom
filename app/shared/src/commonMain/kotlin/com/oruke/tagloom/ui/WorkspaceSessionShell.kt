@@ -1,17 +1,17 @@
 package com.oruke.tagloom.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,24 +22,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.platform.DocumentFileGateway
+import com.oruke.tagloom.platform.WorkspaceStorageMode
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CoroutineScope
 import org.jetbrains.compose.resources.stringResource
-import tagloom.app.shared.generated.resources.Res
-import tagloom.app.shared.generated.resources.workspace_action_cancel
-import tagloom.app.shared.generated.resources.workspace_action_save
-import tagloom.app.shared.generated.resources.workspace_mode_error_hint
-import tagloom.app.shared.generated.resources.workspace_note_delete_confirm
-import tagloom.app.shared.generated.resources.workspace_note_delete_description
-import tagloom.app.shared.generated.resources.workspace_note_delete_title
-import tagloom.app.shared.generated.resources.workspace_search_name_label
-import tagloom.app.shared.generated.resources.workspace_search_save_title
+import tagloom.app.shared.generated.resources.*
 
 /**
- * 在解锁会话中编排笔记操作、搜索及独立设置页面。
+ * 在解锁会话中编排笔记操作、搜索及独立设置中心浮层。
  *
- * 设置动作复用既有认证对话框和控制器，切换页面不会丢弃当前文档草稿。
+ * 设置动作复用既有认证对话框和控制器，切换页面或打开设置模态窗均不会丢弃当前文档草稿。
  *
  * @param controller 工作区 UI 控制器。
  * @param coroutineScope 宿主操作作用域，避免配置变更取消正在提交的业务操作。
@@ -80,15 +73,20 @@ internal fun WorkspaceSessionShell(
     var saveQueryDialog by remember { mutableStateOf(false) }
     var workspaceMenuOpen by remember { mutableStateOf(false) }
     var searchPaletteOpen by remember { mutableStateOf(false) }
-    var serverRecoveryOpen by remember { mutableStateOf(false) }
-    var agentSettingsOpen by remember { mutableStateOf(false) }
+    var initialSettingsCategory by remember { mutableStateOf(SettingsCategory.GENERAL) }
     val selectedDocument = controller.editorState.selectedDocument
 
     LaunchedEffect(controller) { controller.serverRecovery.observeAutomaticUpdates() }
     LaunchedEffect(controller) { controller.observeExternalChanges() }
     LaunchedEffect(controller, controller.workspaceSessionMarker) { controller.agentHarness.ensureInitialized() }
 
-    LaunchedEffect(selectedDocument?.id, selectedDocument?.draftVersion, selectedDocument?.dirty, controller.busy, controller.links.creating) {
+    LaunchedEffect(
+        selectedDocument?.id,
+        selectedDocument?.draftVersion,
+        selectedDocument?.dirty,
+        controller.busy,
+        controller.links.creating,
+    ) {
         if (selectedDocument?.dirty == true && !controller.busy && !controller.links.creating) {
             delay(AUTO_SAVE_DELAY_MILLIS)
             if (controller.canAutoSaveSelected()) {
@@ -97,133 +95,136 @@ internal fun WorkspaceSessionShell(
         }
     }
 
-    androidx.compose.runtime.CompositionLocalProvider(
+    CompositionLocalProvider(
         LocalWorkspaceLinks provides controller.links,
         LocalPropertyOptionCatalog provides controller.propertyOptions,
         LocalWorkspaceAgentHarness provides controller.agentHarness,
-    ) { Box(Modifier.fillMaxSize()) {
-        TagloomWorkspaceScreen(
-            state = controller.editorState,
-            storageMode = controller.serverRecovery.status?.mode ?: com.oruke.tagloom.platform.WorkspaceStorageMode.LOCAL,
-            supertagController = controller.supertags,
-            databaseController = controller.databaseController,
-            documentFileGateway = documentFileGateway,
-            onSaveRequest = onSave,
-            onRequestAgentSettings = if (controller.agentSettings.available) ({
-                serverRecoveryOpen = false
-                agentSettingsOpen = true
-            }) else null,
-            settingsContent = { onBack ->
-                if (serverRecoveryOpen) ServerRecoverySettingsPane(controller, coroutineScope, onBack = { serverRecoveryOpen = false })
-                else if (agentSettingsOpen) AgentSettingsScreen(controller.agentSettings, coroutineScope, onBack = { agentSettingsOpen = false })
-                else WorkspaceSettingsScreen(
-                    requiresPin = controller.recentWorkspace?.requiresPin == true,
-                    busy = controller.busy,
-                    statusMessage = controller.statusMessage,
-                    onBack = onBack,
-                    onManagePin = { managePin = true },
-                    onBackup = onBackup,
-                    onRotateMasterKey = { rotateMasterKey = true },
-                    onLock = onLock,
-                    onServerRecovery = if (controller.serverRecovery.available) ({ serverRecoveryOpen = true }) else null,
-                    onAgentSettings = if (controller.agentSettings.available) ({ agentSettingsOpen = true }) else null,
-                )
-            },
-            onWorkspaceMenuRequest = {
-                searchPaletteOpen = false
-                workspaceMenuOpen = true
-            },
-            searchMenu = {
-                WorkspaceSearchPopover(
-                    controller = controller,
-                    expanded = searchPaletteOpen,
-                    onDismiss = { searchPaletteOpen = false },
-                    onSearch = onSearch,
-                    onSaveQuery = { saveQueryDialog = true },
-                )
-            },
-            workspaceMenu = {
-                WorkspaceMaintenanceMenu(
-                    controller = controller,
-                    expanded = workspaceMenuOpen,
-                    onDismiss = { workspaceMenuOpen = false },
-                    actions = WorkspaceMaintenanceActions(
-                        onSave = onSave,
-                        onSearchWorkspace = { searchPaletteOpen = true },
-                        onSaveQuery = { saveQueryDialog = true },
-                        onRunSavedQuery = { queryId ->
-                            onRunSavedQuery(queryId)
-                            searchPaletteOpen = true
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            TagloomWorkspaceScreen(
+                state = controller.editorState,
+                storageMode = controller.serverRecovery.status?.mode ?: WorkspaceStorageMode.LOCAL,
+                supertagController = controller.supertags,
+                databaseController = controller.databaseController,
+                documentFileGateway = documentFileGateway,
+                onSaveRequest = onSave,
+                onRequestAgentSettings = if (controller.agentSettings.available) ({
+                    initialSettingsCategory = SettingsCategory.AI
+                }) else null,
+                settingsContent = { onBack ->
+                    WorkspaceSettingsCenterModal(
+                        controller = controller,
+                        coroutineScope = coroutineScope,
+                        initialCategory = initialSettingsCategory,
+                        onDismiss = {
+                            initialSettingsCategory = SettingsCategory.GENERAL
+                            onBack()
                         },
-                        onDelete = { confirmDelete = true },
+                        onManagePin = { managePin = true },
+                        onBackup = onBackup,
+                        onRotateMasterKey = { rotateMasterKey = true },
                         onLock = onLock,
-                    ),
-                )
-            },
-            onSaveTagDefinition = { definition, attach ->
-                coroutineScope.launch { controller.saveTagDefinition(definition, attach) }
-            },
-            onSavePropertyDefinition = { definition, destination ->
-                coroutineScope.launch { controller.savePropertyDefinition(definition, destination) }
-            },
-            onCreatePropertyOption = { propertyId, label ->
-                coroutineScope.launch { controller.createFreePropertyOptionAndSelect(propertyId, label) }
-            },
-            saving = controller.busy && selectedDocument?.dirty == true,
-            modifier = Modifier.fillMaxSize(),
-        )
-        controller.errorMessage?.let { message ->
-            Surface(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 48.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    message.localizedText(),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                    )
+                },
+                onWorkspaceMenuRequest = {
+                    searchPaletteOpen = false
+                    workspaceMenuOpen = true
+                },
+                searchMenu = {
+                    WorkspaceSearchPopover(
+                        controller = controller,
+                        expanded = searchPaletteOpen,
+                        onDismiss = { searchPaletteOpen = false },
+                        onSearch = onSearch,
+                        onSaveQuery = { saveQueryDialog = true },
+                    )
+                },
+                workspaceMenu = {
+                    WorkspaceMaintenanceMenu(
+                        controller = controller,
+                        expanded = workspaceMenuOpen,
+                        onDismiss = { workspaceMenuOpen = false },
+                        actions = WorkspaceMaintenanceActions(
+                            onSave = onSave,
+                            onSearchWorkspace = { searchPaletteOpen = true },
+                            onSaveQuery = { saveQueryDialog = true },
+                            onRunSavedQuery = { queryId ->
+                                onRunSavedQuery(queryId)
+                                searchPaletteOpen = true
+                            },
+                            onDelete = { confirmDelete = true },
+                            onLock = onLock,
+                        ),
+                    )
+                },
+                onSaveTagDefinition = { definition, attach ->
+                    coroutineScope.launch { controller.saveTagDefinition(definition, attach) }
+                },
+                onSavePropertyDefinition = { definition, destination ->
+                    coroutineScope.launch { controller.savePropertyDefinition(definition, destination) }
+                },
+                onCreatePropertyOption = { propertyId, label ->
+                    coroutineScope.launch { controller.createFreePropertyOptionAndSelect(propertyId, label) }
+                },
+                saving = controller.busy && selectedDocument?.dirty == true,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            controller.errorMessage?.let { message ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 48.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Text(
+                        message.localizedText(),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
-        }
-        controller.serverRecovery.errorCode?.let { code ->
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                androidx.compose.foundation.layout.Column(Modifier.padding(12.dp)) {
-                    ServerRecoveryError(code)
-                    Text(stringResource(tagloom.app.shared.generated.resources.Res.string.workspace_mode_error_hint),
-                        style = MaterialTheme.typography.bodySmall)
+
+            controller.serverRecovery.errorCode?.let { code ->
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        ServerRecoveryError(code)
+                        Text(
+                            stringResource(Res.string.workspace_mode_error_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         }
     }
 
-    }
     if (saveQueryDialog) {
         AlertDialog(
             onDismissRequest = { saveQueryDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(Res.string.workspace_search_save_title)) },
             text = {
-                OutlinedTextField(
+                TagloomCompactTextField(
                     value = queryName,
                     onValueChange = { value -> queryName = value },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(Res.string.workspace_search_name_label)) },
+                    label = stringResource(Res.string.workspace_search_name_label),
                 )
             },
             confirmButton = {
-                Button(
+                TagloomPrimaryButton(
+                    text = stringResource(Res.string.workspace_action_save),
                     onClick = {
                         onSaveQuery(queryName)
                         queryName = ""
                         saveQueryDialog = false
                     },
                     enabled = queryName.isNotBlank(),
-                ) { Text(stringResource(Res.string.workspace_action_save)) }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { saveQueryDialog = false }) {
@@ -236,15 +237,17 @@ internal fun WorkspaceSessionShell(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(Res.string.workspace_note_delete_title)) },
             text = { Text(stringResource(Res.string.workspace_note_delete_description)) },
             confirmButton = {
-                Button(
+                TagloomPrimaryButton(
+                    text = stringResource(Res.string.workspace_note_delete_confirm),
                     onClick = {
                         confirmDelete = false
                         onDelete()
                     },
-                ) { Text(stringResource(Res.string.workspace_note_delete_confirm)) }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) {

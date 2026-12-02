@@ -38,7 +38,7 @@ class ServerRecoveryUiFlowTest {
                 setContent { App(capabilities = source.capabilities) }
                 waitForRecoveryText("设置")
                 onNode(hasText("设置") and hasClickAction()).performClick()
-                onNodeWithText("管理工作区模式").performScrollTo().performClick()
+                onNodeWithTag("settings_nav_sync").performClick()
                 waitForRecoveryText("本地模式")
                 onNodeWithTag("workspace-mode-server").performClick()
                 waitUntil(timeoutMillis = 20_000) { onAllNodesWithTag("server-recovery-address").fetchSemanticsNodes().isNotEmpty() }
@@ -52,8 +52,7 @@ class ServerRecoveryUiFlowTest {
                 recoveryScreenshot("server-recovery-settings-desktop.png")
                 val firstUpload = source.gateway.serverRecovery.status()?.uploadedAt
                 assertNotNull(firstUpload)
-                onNodeWithText("返回设置").performScrollTo().performClick()
-                onNodeWithText("返回笔记").performClick()
+                onNodeWithTag("settings_close_button").performClick()
                 onNode(hasSetTextAction() and hasText("服务器恢复界面样例")).performTextReplacement("自动上传界面样例")
                 waitUntil(timeoutMillis = 30_000) {
                     runBlocking { source.gateway.serverRecovery.status()?.let { !it.pendingChanges && it.uploadedAt != firstUpload } == true }

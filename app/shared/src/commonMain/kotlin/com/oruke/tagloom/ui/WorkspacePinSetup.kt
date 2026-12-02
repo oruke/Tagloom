@@ -11,6 +11,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,12 +79,13 @@ internal fun OptionalPinSetup(
 }
 
 /**
- * 渲染数字 PIN 输入框，并在视觉上隐藏输入内容。
+ * 渲染数字 PIN 输入框，并在视觉上隐藏输入内容，支持桌面端按 Enter 直接提交解锁。
  *
  * @param value 当前 PIN 草稿。
  * @param onValueChange 输入变化回调。
  * @param label 已本地化输入框标签。
  * @param enabled 是否允许编辑。
+ * @param onSubmit 可选按下回车键时的快速提交回调。
  */
 @Composable
 internal fun WorkspacePinTextField(
@@ -87,11 +93,24 @@ internal fun WorkspacePinTextField(
     onValueChange: (String) -> Unit,
     label: String,
     enabled: Boolean,
+    onSubmit: (() -> Unit)? = null,
 ) {
+    val submitModifier = if (onSubmit != null) {
+        Modifier.onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
+                onSubmit()
+                true
+            } else {
+                false
+            }
+        }
+    } else {
+        Modifier
+    }
     OutlinedTextField(
         value = value,
         onValueChange = { next -> onValueChange(next.filter(Char::isDigit).take(MAXIMUM_PIN_LENGTH)) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(submitModifier),
         label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),

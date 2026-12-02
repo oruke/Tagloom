@@ -25,7 +25,15 @@ internal class SqliteIndexRepository(
 
     /** 在外层事务中删除所有派生行和 checkpoint，保留 schema 版本。 */
     fun deleteAllDocuments() {
-        listOf("note_fts", "note_links", "note_properties", "note_tags", "note_documents").forEach { table ->
+        listOf(
+            "note_fts",
+            "note_links",
+            "note_properties",
+            "note_tags",
+            "note_vectors",
+            "memory_access_stats",
+            "note_documents",
+        ).forEach { table ->
             connection.execute("DELETE FROM $table")
         }
         connection.execute("DELETE FROM index_meta WHERE meta_key IN ('checkpoint_revision', 'checkpoint_note_count')")

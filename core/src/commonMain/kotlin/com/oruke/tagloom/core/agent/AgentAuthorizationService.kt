@@ -22,14 +22,16 @@ object AgentAuthorizationService {
         }
         val allowList = principal.allowedNoteIds
         // 受限授权不能把新建对象自动扩展为整个工作区访问范围。
-        if (allowList != null && request.tool == AgentToolName.CREATE_NOTE) {
+        if (allowList != null && (request.tool == AgentToolName.CREATE_NOTE ||
+                (request.tool == AgentToolName.MEMORY_REMEMBER && request.targetNoteIds.isEmpty()))
+        ) {
             return denied(requiredScope, AgentDenialCode.TARGET_OUT_OF_SCOPE)
         }
         if (allowList != null && !allowList.containsAll(request.targetNoteIds)) {
             return denied(requiredScope, AgentDenialCode.TARGET_OUT_OF_SCOPE)
         }
 
-        var confirmation = baseConfirmation(request.tool)
+        var confirmation = baseConfirmation(request.tool, principal.trustedDirectWrite)
         if (request.itemCount > 1 && confirmation != AgentConfirmationLevel.NONE) {
             confirmation = maxConfirmation(confirmation, AgentConfirmationLevel.SECOND)
         }
@@ -51,6 +53,7 @@ object AgentAuthorizationService {
         AgentToolName.QUERY_NOTES,
         AgentToolName.GET_BACKLINKS,
         AgentToolName.RUN_SAVED_QUERY,
+        AgentToolName.MEMORY_RECALL,
         -> AgentPermissionScope.SEARCH_NOTES
 
         AgentToolName.GET_NOTE,
@@ -61,6 +64,7 @@ object AgentAuthorizationService {
         AgentToolName.LIST_NOTES,
         AgentToolName.GET_SAVED_QUERIES,
         AgentToolName.GET_SAVED_QUERY,
+        AgentToolName.MEMORY_BOOTSTRAP,
         -> AgentPermissionScope.READ_NOTES
 
         AgentToolName.SUGGEST_TAGS,
@@ -72,6 +76,8 @@ object AgentAuthorizationService {
         AgentToolName.ADD_TAG_TO_NOTE,
         AgentToolName.PATCH_NOTE_BLOCKS,
         AgentToolName.UPDATE_NOTE_METADATA,
+        AgentToolName.MEMORY_REMEMBER,
+        AgentToolName.MEMORY_FORGET,
         -> AgentPermissionScope.WRITE_NOTES
 
         AgentToolName.DELETE_NOTE -> AgentPermissionScope.DELETE_NOTES
@@ -81,16 +87,25 @@ object AgentAuthorizationService {
     /**
      * 返回单条本地请求的基础确认级别。
      *
+     * 受信任直写身份对常规写入工具免审批（仍遵守 `AiAccessPolicy` 与加密审计）；
+     * 删除与导出无论是否开启直写均强制维持二次确认。
+     *
      * @param tool 待调用工具。
+     * @param trustedDirectWrite 当前身份是否获授受信任直写权限。
      * @return 默认确认强度。
      */
-    private fun baseConfirmation(tool: AgentToolName): AgentConfirmationLevel = when (tool) {
+    private fun baseConfirmation(
+        tool: AgentToolName,
+        trustedDirectWrite: Boolean,
+    ): AgentConfirmationLevel = when (tool) {
         AgentToolName.CREATE_NOTE,
         AgentToolName.UPDATE_NOTE,
         AgentToolName.ADD_TAG_TO_NOTE,
         AgentToolName.PATCH_NOTE_BLOCKS,
         AgentToolName.UPDATE_NOTE_METADATA,
-        -> AgentConfirmationLevel.SINGLE
+        AgentToolName.MEMORY_REMEMBER,
+        AgentToolName.MEMORY_FORGET,
+        -> if (trustedDirectWrite) AgentConfirmationLevel.NONE else AgentConfirmationLevel.SINGLE
 
         AgentToolName.DELETE_NOTE,
         AgentToolName.EXPORT_NOTE,

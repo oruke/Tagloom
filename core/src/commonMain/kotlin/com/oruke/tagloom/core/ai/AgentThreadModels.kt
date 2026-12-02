@@ -68,6 +68,7 @@ data class AgentSourceEntry(
 /**
  * 描述点击或悬浮来源角标时与当前工作区最新笔记快照实时核对后的状态。
  */
+@Serializable
 enum class AgentCitationStatus {
     /** 目标笔记与段落仍然存在且内容未发生实质变更。 */
     VERIFIED,
@@ -80,13 +81,49 @@ enum class AgentCitationStatus {
 }
 
 /**
- * 描述助手回复前执行的一次只读知识库工具调用摘要。
+ * 描述工具调用轨迹条目的实时执行状态，用于流式过程时间线与结束后摘要复查。
+ */
+@Serializable
+enum class AgentToolTraceStatus {
+    /** 工具正在执行中（仅存于内存流式进度，落盘前必收敛为终态）。 */
+    RUNNING,
+
+    /** 工具已成功执行完毕。 */
+    SUCCEEDED,
+
+    /** 工具因权限门禁、网络错误或参数校验失败。 */
+    FAILED,
+}
+
+/**
+ * 描述内置 [AgentHarness] 在单轮流式推理期间所处的实时阶段，用于界面即时状态反馈。
+ */
+@Serializable
+enum class AgentTurnStage {
+    /** 已发出请求，正在建立连接并等待模型首帧响应。 */
+    CONNECTING,
+
+    /** 正在接收模型深度思考推理流。 */
+    THINKING,
+
+    /** 模型正在组装工具调用请求。 */
+    TOOL_PREPARING,
+
+    /** 正在执行本地知识库检索、提案预演或联网搜索工具。 */
+    TOOL_RUNNING,
+
+    /** 正在流式输出最终回复正文。 */
+    GENERATING,
+}
+
+/**
+ * 描述助手回复前执行的一次知识库或联网工具调用摘要。
  */
 @Serializable
 data class AgentToolTrace(
     /** 工具调用唯一标识。 */
     val callId: String,
-    /** 稳定 snake_case 工具名称（如 `search_notes`、`get_note`）。 */
+    /** 稳定 snake_case 工具名称（如 `search_notes`、`get_note`、`web_search`）。 */
     val toolName: String,
     /** 面向可折叠轨迹条的单行摘要说明。 */
     val summary: String,
@@ -98,6 +135,12 @@ data class AgentToolTrace(
     val skippedProtectedCount: Int = 0,
     /** 调用是否成功完成。 */
     val succeeded: Boolean = true,
+    /** 本次调用的实时/最终执行状态（旧快照反序列化默认回退为成功）。 */
+    val status: AgentToolTraceStatus = if (succeeded) AgentToolTraceStatus.SUCCEEDED else AgentToolTraceStatus.FAILED,
+    /** 本次调用实际耗时毫秒数；进行中或历史快照为空。 */
+    val durationMillis: Long? = null,
+    /** 面向展开时间线展示的脱敏参数或结果补充说明（如检索词或域名）。 */
+    val detail: String? = null,
 )
 
 /**
@@ -119,8 +162,10 @@ data class AgentThreadMessage(
     val contextRefs: List<AgentContextRef> = emptyList(),
     /** 助手回复关联的只读工具调用轨迹列表。 */
     val toolTraces: List<AgentToolTrace> = emptyList(),
-    /** 助手回复登记的防幻觉来源台账条目列表。 */
+    /** 助手回复登记的防幻觉本地笔记来源台账条目列表。 */
     val sources: List<AgentSourceEntry> = emptyList(),
+    /** 助手回复通过联网工具真实读取到的公开网页外链来源列表。 */
+    val webSources: List<AgentWebSource> = emptyList(),
     /** 该回合（含中间工具步）消耗的真实或估算 Token 用量明细。 */
     val usage: AiTokenUsage? = null,
     /** 该回复是否由用户主动点击「停止」提前终止并保留已生成内容。 */
@@ -193,6 +238,8 @@ data class AgentThread(
     val thinkingEffort: AiThinkingEffort = AiThinkingEffort.OFF,
     /** 当前会话激活的检索暴露范围。 */
     val retrievalScope: AiRetrievalScope = AiRetrievalScope.CITED_ONLY,
+    /** 当前会话是否由用户手动开启联网搜索（默认关闭，严格遵循隐私优先原则）。 */
+    val webSearchEnabled: Boolean = false,
     /** 当前作曲框挂载但尚未发送的活跃 `@` 引用列表。 */
     val activeContextRefs: List<AgentContextRef> = emptyList(),
     /** 按时间与因果顺序排列的完整历史消息列表（自动压缩后仍无损保留）。 */

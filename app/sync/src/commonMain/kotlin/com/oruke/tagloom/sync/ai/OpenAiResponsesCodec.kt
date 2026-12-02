@@ -124,6 +124,9 @@ internal class OpenAiResponsesStreamAccumulator {
     /** 是否已收到服务端 `response.completed` / `response.incomplete` 终态帧。 */
     private var completedEmitted: Boolean = false
 
+    /** 记录本轮是否已经收到过任意文本增量事件，避免 `output_text.done` 重复推送正文。 */
+    private var receivedAnyTextDelta: Boolean = false
+
     /** 最近解析到的 Token 账单。 */
     private var latestUsage: AiTokenUsage? = null
 
@@ -147,7 +150,19 @@ internal class OpenAiResponsesStreamAccumulator {
             "response.output_text.delta" -> {
                 val delta = (root["delta"] as? JsonPrimitive)?.contentOrNull
                 if (!delta.isNullOrEmpty()) {
+                    receivedAnyTextDelta = true
                     events += AiStreamEvent.TextDelta(delta)
+                }
+            }
+
+            "response.output_text.done" -> {
+                // 兼容某些不发增量帧、仅在结束帧携带完整文本的第三方 Responses 代理
+                if (!receivedAnyTextDelta) {
+                    val fullText = (root["text"] as? JsonPrimitive)?.contentOrNull
+                    if (!fullText.isNullOrEmpty()) {
+                        receivedAnyTextDelta = true
+                        events += AiStreamEvent.TextDelta(fullText)
+                    }
                 }
             }
 

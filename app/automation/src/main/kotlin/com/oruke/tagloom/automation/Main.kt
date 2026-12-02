@@ -54,6 +54,13 @@ internal suspend fun runCliCommand(client: LocalApiClient, arguments: List<Strin
             val result = if (arguments[0] == "result") client.result(arguments[1]) else client.cancel(arguments[1])
             localApiJson.encodeToJsonElement(LocalCallResponse.serializer(), result)
         }
+        "grants" -> {
+            if (arguments.size != 1) throw CliCommandException("invalid_arguments")
+            localApiJson.encodeToJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(LocalGrantSummary.serializer()),
+                client.grants(),
+            )
+        }
         "grant" -> {
             if (arguments.size != 3 || arguments[1] != "--json") throw CliCommandException("json_arguments_required")
             val input = localApiJson.decodeFromString(LocalGrantInput.serializer(), arguments[2])
@@ -116,9 +123,13 @@ Configure TAGLOOM_API_URL and TAGLOOM_API_TOKEN, then unlock the desktop workspa
   add-tag <noteId> --revision <revision> --tagId <typeId>
   export <noteId> --revision <revision> [--mode extended]
   delete <noteId> --revision <revision>
+  memory-bootstrap [--scope <project>] [--maxCoreItems 20]
+  memory-recall <query> [--scope <project>] [--category <fact|preference|decision|lesson|project|person>] [--includeNotes true]
+  memory-remember --title <title> --content <markdown> [--memoryKey <key>] [--scope <project>] [--tier <core|regular|ephemeral>] [--category <kind>]
+  memory-forget [--noteId <id> | --memoryKey <key>] [--reason <text>]
   call <tool_name> --json <object>
   result <callId> | cancel <callId>
-Owner only: approvals | approve <callId> | grant --json <object> | revoke <principalId>
-MCP client entry: tagloom mcp
+Owner only: approvals | approve <callId> | grants | grant --json <object> | revoke <principalId>
+MCP entries: tagloom mcp (stdio) | POST/GET/DELETE /mcp (Streamable HTTP)
 All writes return a pending call. Owner approval is a separate interactive command.
 """

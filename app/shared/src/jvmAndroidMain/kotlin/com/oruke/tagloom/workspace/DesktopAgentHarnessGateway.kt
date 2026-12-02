@@ -13,6 +13,7 @@ import com.oruke.tagloom.core.ai.AiProviderConnection
 import com.oruke.tagloom.core.ai.AiRetrievalScope
 import com.oruke.tagloom.core.ai.AiStreamPort
 import com.oruke.tagloom.core.ai.AiThinkingEffort
+import com.oruke.tagloom.core.ai.AiWebSearchPort
 import com.oruke.tagloom.core.ai.SourceLedger
 import com.oruke.tagloom.core.ai.WorkspaceConfig
 import com.oruke.tagloom.core.model.ObjectId
@@ -41,15 +42,17 @@ import kotlinx.coroutines.withContext
  * @param gateway 持有唯一活动会话的桌面工作区网关。
  * @param apiKeyStore 本机私有凭据隔离存储。
  * @param streamPort 底层流式模型通信端口。
+ * @param webSearchPort 底层统一联网搜索与防 SSRF 网页抓取端口。
  * @param onThreadCommitted 持久化会话发生确认写入后的无明文刷新回调。
  */
 internal class DesktopAgentHarnessGateway(
     private val gateway: DesktopWorkspaceGateway,
     private val apiKeyStore: AgentApiKeyStore,
     private val streamPort: AiStreamPort,
+    private val webSearchPort: AiWebSearchPort? = null,
     private val onThreadCommitted: () -> Unit = {},
 ) : WorkspaceAgentHarnessGateway {
-    private val harness = AgentHarness(streamPort)
+    private val harness = AgentHarness(streamPort = streamPort, webSearchPort = webSearchPort)
     private val stateLock = Any()
     private var boundActorId: String? = null
     private val incognitoThreads = ConcurrentHashMap<ObjectId, AgentThread>()
@@ -185,6 +188,7 @@ internal class DesktopAgentHarnessGateway(
         selectedModelId: String?,
         thinkingEffort: AiThinkingEffort,
         retrievalScope: AiRetrievalScope,
+        webSearchEnabled: Boolean,
         onProgress: (AgentHarnessProgress) -> Unit,
     ): WorkspaceAgentTurnResult = withContext(Dispatchers.IO) {
         require(userPrompt.isNotBlank()) { "agent-empty-prompt" }
@@ -206,11 +210,17 @@ internal class DesktopAgentHarnessGateway(
         val connection = config.connections.firstOrNull { it.connectionId == model.connectionId }
             ?: error("agent-connection-not-found")
         val resolvedApiKey = resolveRequiredApiKey(session.workspaceId, connection)
+        val resolvedWebSearchApiKey = if (webSearchEnabled) {
+            apiKeyStore.loadLocalApiKeyOrNull(session.workspaceId, DesktopAgentConfigGateway.WEB_SEARCH_API_KEY_SLOT)
+        } else {
+            null
+        }
 
         val preparedThread = initialThread.copy(
             selectedModelId = model.id,
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
+            webSearchEnabled = webSearchEnabled,
             activeContextRefs = contextRefs,
         )
         val currentJob = requireNotNull(currentCoroutineContext()[Job])
@@ -236,8 +246,11 @@ internal class DesktopAgentHarnessGateway(
                     nowIsoProvider = gateway::currentUtcTimestamp,
                     isStoppedByUser = { turnHandle.stoppedByUser },
                     compactionIdFactory = { gateway.createOpaqueId("agent-compact") },
+                    webSearchEnabled = webSearchEnabled,
+                    resolvedWebSearchApiKey = resolvedWebSearchApiKey,
+                    isIncognito = isIncognito,
                 ),
-                workspacePort = DesktopAgentHarnessWorkspaceAdapter(session),
+                workspacePort = DesktopAgentHarnessWorkspaceAdapter(session, onMutation = onThreadCommitted),
                 onProgress = onProgress,
             )
         } finally {

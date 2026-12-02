@@ -2,6 +2,8 @@ package com.oruke.tagloom.index.sqlite
 
 import com.oruke.tagloom.core.crypto.SecretKeyMaterial
 import com.oruke.tagloom.core.index.BacklinkIndexHit
+import com.oruke.tagloom.core.index.MemoryAccessStat
+import com.oruke.tagloom.core.index.NoteBlockVectorRecord
 import com.oruke.tagloom.core.index.NoteIndexDocument
 import com.oruke.tagloom.core.index.SearchIndexCheckpoint
 import com.oruke.tagloom.core.index.SearchIndexHit
@@ -11,6 +13,7 @@ import com.oruke.tagloom.core.index.SearchIndexRebuildProgress
 import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import com.oruke.tagloom.core.vector.VectorSearchHit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,6 +40,9 @@ class EncryptedSqliteSearchIndex private constructor(
     /** 映射索引行与领域模型的共享 SQL Repository。 */
     private val repository: SqliteIndexRepository = SqliteIndexRepository(connection)
 
+    /** 管理加密派生向量表与记忆热度表的 SQL Repository。 */
+    private val vectorRepository: SqliteVectorRepository = SqliteVectorRepository(connection)
+
     /** 串行化单连接上的全部访问与关闭操作。 */
     private val accessMutex: Mutex = Mutex()
 
@@ -47,13 +53,32 @@ class EncryptedSqliteSearchIndex private constructor(
     /**
      * 原子替换一篇 Note 的全部派生索引。
      *
+     * 更新非删除笔记时保留既有 `memory_access_stats`；仅当新状态仍为 `ALLOW` 时保留未变动块可能复用的旧向量，
+     * 一旦笔记变为 `REFERENCE_ONLY`、`LOCKED` 或已删除，旧向量随外键级联在同一事务中彻底物理清除。
+     *
      * @param document 已确认快照投影出的完整文档。
      */
     override suspend fun replace(document: NoteIndexDocument): Unit = runOpenLocked {
         inTransaction {
+            val previousStat = if (!document.deleted) {
+                vectorRepository.readMemoryAccessStats(setOf(document.noteId))[document.noteId]
+            } else {
+                null
+            }
+            val previousVectors = if (!document.deleted && document.aiAccessPolicy == AiAccessPolicy.ALLOW) {
+                vectorRepository.readRawVectors(document.noteId)
+            } else {
+                emptyList()
+            }
             repository.deleteDocument(document.noteId)
             if (!document.deleted) {
                 repository.insertDocument(document)
+                if (previousStat != null) {
+                    vectorRepository.restoreMemoryAccessStat(previousStat)
+                }
+                if (previousVectors.isNotEmpty()) {
+                    vectorRepository.restoreRawVectors(document.noteId, previousVectors)
+                }
             }
         }
     }
@@ -106,6 +131,107 @@ class EncryptedSqliteSearchIndex private constructor(
     }
 
     /**
+     * 在加密派生表中记录一批记忆的召回命中次数与最近命中时间，绝不触发权威快照变更。
+     *
+     * @param noteIds 命中的记忆笔记 ID 列表。
+     * @param accessedAt UTC ISO-8601 访问时间。
+     */
+    override suspend fun recordMemoryAccess(noteIds: List<ObjectId>, accessedAt: String): Unit = runOpenLocked {
+        inTransaction {
+            vectorRepository.recordMemoryAccess(noteIds, accessedAt)
+        }
+    }
+
+    /**
+     * 批量读取指定笔记的本地派生命中统计。
+     *
+     * @param noteIds 待查询笔记 ID 集合。
+     * @return 按笔记 ID 索引的命中统计映射。
+     */
+    override suspend fun readMemoryAccessStats(noteIds: Set<ObjectId>): Map<ObjectId, MemoryAccessStat> = runOpenLocked {
+        vectorRepository.readMemoryAccessStats(noteIds)
+    }
+
+    /**
+     * 原子写入或替换单篇 `ALLOW` 笔记的派生语义向量记录；非 `ALLOW` 笔记将自动清空旧向量。
+     *
+     * @param noteId 目标笔记 ID。
+     * @param modelFingerprint Embedding 模型指纹。
+     * @param vectors 新向量列表。
+     */
+    override suspend fun upsertNoteVectors(
+        noteId: ObjectId,
+        modelFingerprint: String,
+        vectors: List<NoteBlockVectorRecord>,
+    ): Unit = runOpenLocked {
+        inTransaction {
+            vectorRepository.upsertNoteVectors(noteId, modelFingerprint, vectors)
+        }
+    }
+
+    /**
+     * 删除指定笔记的全部派生语义向量。
+     *
+     * @param noteId 目标笔记 ID。
+     */
+    override suspend fun removeNoteVectors(noteId: ObjectId): Unit = runOpenLocked {
+        inTransaction {
+            vectorRepository.removeNoteVectors(noteId)
+        }
+    }
+
+    /**
+     * 读取指定笔记在当前模型指纹下已存在的块内容哈希映射。
+     *
+     * @param noteId 目标笔记 ID。
+     * @param modelFingerprint 模型指纹。
+     * @return `BlockId -> contentHash` 映射。
+     */
+    override suspend fun readNoteVectorHashes(
+        noteId: ObjectId,
+        modelFingerprint: String,
+    ): Map<BlockId, String> = runOpenLocked {
+        vectorRepository.readNoteVectorHashes(noteId, modelFingerprint)
+    }
+
+    /**
+     * 清理不属于当前激活模型指纹的旧向量记录。
+     *
+     * @param activeModelFingerprint 当前激活模型指纹；为空时清空整表。
+     */
+    override suspend fun pruneVectorsForModel(activeModelFingerprint: String?): Unit = runOpenLocked {
+        inTransaction {
+            vectorRepository.pruneVectorsForModel(activeModelFingerprint)
+        }
+    }
+
+    /**
+     * 在加密 SQLite 派生向量表中按策略预过滤与余弦相似度执行近邻检索。
+     *
+     * @param queryVector 查询向量。
+     * @param modelFingerprint 模型指纹。
+     * @param limit 最大返回数量。
+     * @param allowedNoteIds 可选笔记范围白名单。
+     * @param allowedAiPolicies 允许参与检索的 AI 策略集合。
+     * @return 按余弦相似度降序排列的命中列表。
+     */
+    override suspend fun searchVectors(
+        queryVector: FloatArray,
+        modelFingerprint: String,
+        limit: Int,
+        allowedNoteIds: Set<ObjectId>?,
+        allowedAiPolicies: Set<AiAccessPolicy>?,
+    ): List<VectorSearchHit> = runOpenLocked {
+        vectorRepository.searchVectors(
+            queryVector = queryVector,
+            modelFingerprint = modelFingerprint,
+            limit = limit,
+            allowedNoteIds = allowedNoteIds,
+            allowedAiPolicies = allowedAiPolicies,
+        )
+    }
+
+    /**
      * 在单个事务中从当前确认快照全量重建索引。
      *
      * @param documents 当前权威 Note 文档集合。
@@ -126,6 +252,10 @@ class EncryptedSqliteSearchIndex private constructor(
 
         val operationContext = currentCoroutineContext()
         inTransaction {
+            // 重建前暂存既有热度与向量，重建后仅对非删除且策略仍为 ALLOW 的笔记无损保活未变向量，
+            // 防止审计日志或配置更新推进 manifest 后导致全库重复调用 Embedding API。
+            val previousStats = vectorRepository.readAllMemoryAccessStats()
+            val previousVectors = vectorRepository.readAllRawVectors()
             repository.deleteAllDocuments()
             onProgress(SearchIndexRebuildProgress(completed = 0, total = documents.size))
             documents.forEachIndexed { index, document ->
@@ -133,6 +263,12 @@ class EncryptedSqliteSearchIndex private constructor(
                 operationContext.ensureActive()
                 if (!document.deleted) {
                     repository.insertDocument(document)
+                    previousStats[document.noteId]?.let(vectorRepository::restoreMemoryAccessStat)
+                    if (document.aiAccessPolicy == AiAccessPolicy.ALLOW) {
+                        previousVectors[document.noteId]?.let { rows ->
+                            vectorRepository.restoreRawVectors(document.noteId, rows)
+                        }
+                    }
                 }
                 onProgress(SearchIndexRebuildProgress(completed = index + 1, total = documents.size))
             }

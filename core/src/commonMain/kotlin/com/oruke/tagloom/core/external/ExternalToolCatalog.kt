@@ -91,6 +91,10 @@ object ExternalToolCatalog {
         tool(AgentToolName.UPDATE_NOTE_METADATA, "update-metadata", "update_note_metadata", AgentPermissionScope.WRITE_NOTES),
         tool(AgentToolName.EXPORT_NOTE, "export", "export_note", AgentPermissionScope.EXPORT_NOTES),
         tool(AgentToolName.DELETE_NOTE, "delete", "delete_note", AgentPermissionScope.DELETE_NOTES, dangerous = true),
+        tool(AgentToolName.MEMORY_BOOTSTRAP, "memory-bootstrap", "memory_bootstrap", AgentPermissionScope.READ_NOTES),
+        tool(AgentToolName.MEMORY_RECALL, "memory-recall", "memory_recall", AgentPermissionScope.SEARCH_NOTES),
+        tool(AgentToolName.MEMORY_REMEMBER, "memory-remember", "memory_remember", AgentPermissionScope.WRITE_NOTES),
+        tool(AgentToolName.MEMORY_FORGET, "memory-forget", "memory_forget", AgentPermissionScope.WRITE_NOTES),
     )
 
     /**

@@ -90,7 +90,15 @@ class WorkspaceSettingsFlowTest {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("仅搜索已确认快照").fetchSemanticsNodes().isEmpty() }
 
             onNode(hasText("设置") and hasClickAction()).performClick()
-            onNodeWithText("返回笔记").assertIsDisplayed()
+            onNodeWithTag("workspace-settings-modal").assertIsDisplayed()
+            // 验证外观主题模式即时切换（深色 / 浅色 / 跟随系统）
+            onNodeWithTag("theme_mode_dark").performClick()
+            onNodeWithTag("theme_mode_light").performClick()
+            onNodeWithTag("theme_mode_system").performClick()
+            saveScreenshot("settings-general-desktop.png")
+
+            // 切换到「安全与隐私」验证 PIN 启用、更换、停用与主密钥轮换入口。
+            onNodeWithTag("settings_nav_security").performClick()
             onNodeWithText("主密钥与恢复密钥").assertIsDisplayed()
             saveScreenshot("settings-desktop.png")
             onNodeWithText("设置 PIN 码").performClick()
@@ -114,17 +122,19 @@ class WorkspaceSettingsFlowTest {
             waitForText("此设备将通过安全存储自动打开")
             assertFalse(environment.gateway.recentWorkspaceOrNull()?.requiresPin == true)
 
-            // 备份使用真实文件服务，人工可观察结果必须包含 manifest 和笔记密文。
+            onNodeWithText("轮换主密钥").performClick()
+            onNodeWithText("轮换工作区主密钥").assertIsDisplayed()
+            onNodeWithText("取消").performClick()
+
+            // 切换到「同步与备份」执行真实加密备份，结果必须包含 manifest 和笔记密文。
+            onNodeWithTag("settings_nav_sync").performClick()
             onNodeWithText("创建密文备份").performClick()
             waitForText("密文备份已创建")
             ZipFile(environment.root.resolve("backup.zip").toFile()).use { archive ->
                 assertTrue(archive.entries().asSequence().any { it.name == "manifest.enc" })
                 assertTrue(archive.entries().asSequence().any { it.name.startsWith("notes/") })
             }
-            onNodeWithText("轮换主密钥").performClick()
-            onNodeWithText("轮换工作区主密钥").assertIsDisplayed()
-            onNodeWithText("取消").performClick()
-            onNodeWithText("返回笔记").performClick()
+            onNodeWithTag("settings_close_button").performClick()
             onNode(hasSetTextAction() and hasText(TEST_NOTE_TITLE)).assertIsDisplayed()
             onNodeWithText("状态").assertDoesNotExist()
             onNodeWithText("日期").assertDoesNotExist()
@@ -139,14 +149,15 @@ class WorkspaceSettingsFlowTest {
             setContent { App(capabilities = environment.capabilities) }
             waitForText("设置")
             onNode(hasText("设置") and hasClickAction()).performClick()
+            onNodeWithTag("settings_nav_security").performClick()
             onNodeWithText("设置 PIN 码").assertIsDisplayed()
             saveScreenshot("settings-compact.png")
-            onNodeWithText("返回笔记").performClick()
+            onNodeWithTag("settings_close_button").performClick()
             onAllNodes(hasText("新建笔记", substring = true) and hasClickAction())[0].performClick()
             onNodeWithTag("supertag-picker-item-default-note-tag").performClick()
             onNode(hasSetTextAction() and hasText("未命名笔记")).performTextReplacement(TEST_NOTE_TITLE)
             onNode(hasText("设置") and hasClickAction()).performClick()
-            onNodeWithText("返回笔记").performClick()
+            onNodeWithTag("settings_close_button").performClick()
             onNode(hasSetTextAction() and hasText(TEST_NOTE_TITLE)).assertIsDisplayed()
         }
     }

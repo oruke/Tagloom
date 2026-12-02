@@ -130,6 +130,7 @@ internal fun TagloomWorkspaceScreen(
         dismissSpecialPages()
         agentController?.fullScreenAgentActive = false
         agentController?.allNotesPageActive = false
+        agentController?.memoryCenterPageActive = false
         if (definition.id == LinkNoteSchemas.TYPE_ID && linkController?.available == true) {
             linkController.begin()
         } else {
@@ -181,9 +182,11 @@ internal fun TagloomWorkspaceScreen(
         Box(modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val showDesktopShortcutSearch = maxWidth >= 720.dp
-                val inOverlaySubpage = settingsSelected || librarySelected || tagRequest != null || linkController?.collection?.visible == true
-                val isEditingNoteView = document != null && !inOverlaySubpage &&
-                    agentController?.fullScreenAgentActive != true && agentController?.allNotesPageActive != true
+                val inOverlaySubpage = librarySelected || tagRequest != null || linkController?.collection?.visible == true
+                val isEditingNoteView = document != null && !settingsSelected && !inOverlaySubpage &&
+                    agentController?.fullScreenAgentActive != true &&
+                    agentController?.allNotesPageActive != true &&
+                    agentController?.memoryCenterPageActive != true
 
                 val navigationModifier = Modifier
                     .fillMaxSize()
@@ -264,6 +267,10 @@ internal fun TagloomWorkspaceScreen(
                                 { onCloseDrawer(); dismissSpecialPages(); ac.openAllNotesPage() }
                             },
                             allNotesSelected = !inOverlaySubpage && agentController?.allNotesPageActive == true && agentController.fullScreenAgentActive != true,
+                            onOpenMemoryCenter = agentController?.let { ac ->
+                                { onCloseDrawer(); dismissSpecialPages(); ac.openMemoryCenterPage() }
+                            },
+                            memoryCenterSelected = !inOverlaySubpage && agentController?.memoryCenterPageActive == true && agentController.fullScreenAgentActive != true,
                             onDismissSpecialPages = { onCloseDrawer(); dismissSpecialPages() },
                         )
                     },
@@ -301,9 +308,6 @@ internal fun TagloomWorkspaceScreen(
                                 onBack = { librarySelected = false },
                             )
                         }
-                        settingsSelected && settingsContent != null -> {
-                            settingsContent { settingsSelected = false }
-                        }
                         agentController?.fullScreenAgentActive == true -> {
                             AgentWorkspaceScreen(
                                 controller = agentController,
@@ -327,6 +331,25 @@ internal fun TagloomWorkspaceScreen(
                                     agentController.promoteRecentNote(noteId)
                                 },
                                 onCreateNote = createDocument,
+                                onToggleCompanion = if (agentController.available) agentController::toggleCompanionPane else null,
+                                companionActive = agentController.companionVisible,
+                            )
+                        }
+                        agentController?.memoryCenterPageActive == true -> {
+                            MemoryCenterDatabaseScreen(
+                                state = state,
+                                onOpenNote = { noteId ->
+                                    agentController.memoryCenterPageActive = false
+                                    state.selectDocument(noteId)
+                                },
+                                onOrganizeWithAgent = if (agentController.available) { prompt ->
+                                    coroutineScope.launch {
+                                        agentController.memoryCenterPageActive = false
+                                        agentController.startNewThread(incognito = false, openFullScreen = true)
+                                        agentController.promptDraft = prompt
+                                        agentController.sendMessage()
+                                    }
+                                } else null,
                                 onToggleCompanion = if (agentController.available) agentController::toggleCompanionPane else null,
                                 companionActive = agentController.companionVisible,
                             )
@@ -418,6 +441,9 @@ internal fun TagloomWorkspaceScreen(
                 }
                 if (linkController != null) StandaloneLinkEntry(state, linkController)
             }
+            if (settingsSelected && settingsContent != null) {
+                settingsContent { settingsSelected = false }
+            }
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
@@ -438,7 +464,7 @@ private fun EmptyWorkspace(onCreate: () -> Unit, modifier: Modifier = Modifier) 
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = onCreate) { Text(stringResource(Res.string.editor_action_new_note)) }
+            TagloomPrimaryButton(text = stringResource(Res.string.editor_action_new_note), onClick = onCreate)
         }
     }
 }

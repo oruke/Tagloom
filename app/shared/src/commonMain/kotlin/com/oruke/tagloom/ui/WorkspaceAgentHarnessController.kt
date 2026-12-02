@@ -7,17 +7,25 @@ import com.oruke.tagloom.core.ai.AgentCitationStatus
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
 import com.oruke.tagloom.core.ai.AgentProposalStatus
+import com.oruke.tagloom.core.ai.AgentThreadMessage
+import com.oruke.tagloom.core.ai.AgentTurnStage
+import com.oruke.tagloom.core.ai.AiChatRole
 import com.oruke.tagloom.core.ai.AiModelConfig
+import com.oruke.tagloom.core.ai.AiModelToolsState
 import com.oruke.tagloom.core.ai.AiRetrievalScope
 import com.oruke.tagloom.core.ai.AiThinkingEffort
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.SystemDatabaseDefinitions
 import com.oruke.tagloom.core.model.TagId
+import com.oruke.tagloom.core.workspace.MemoryNoteSchemas
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceSavedQuery
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * 统一编排双形态 Agent 界面（全屏工作台与右侧伴随栏）、单左栏「最近会话 / 最近笔记 Top 5」稳定排序及「全部笔记」系统页状态。
@@ -37,6 +45,9 @@ internal class WorkspaceAgentHarnessController(
 
     /** 当前是否正在中央主舞台展示系统内置「全部笔记」Database 页面。 */
     var allNotesPageActive: Boolean by mutableStateOf(false)
+
+    /** 当前是否正在中央主舞台展示系统内置「记忆中心」Database 页面。 */
+    var memoryCenterPageActive: Boolean by mutableStateOf(false)
 
     /** 右侧 Agent 伴随分栏（或窄屏底部抽屉）是否展开。 */
     var companionVisible: Boolean by mutableStateOf(false)
@@ -81,11 +92,19 @@ internal class WorkspaceAgentHarnessController(
     var retrievalScope: AiRetrievalScope by mutableStateOf(AiRetrievalScope.CITED_ONLY)
         internal set
 
+    /** 当前作曲框是否开启统一联网搜索（会话级默认关闭，点亮 🌐 开启）。 */
+    var webSearchEnabled: Boolean by mutableStateOf(false)
+        internal set
+
     /** 当前正在执行流式推理的会话 ID；空闲时为空。 */
     var runningThreadId: ObjectId? by mutableStateOf(null)
         private set
 
-    /** 流式推理进行期间的内存增量状态（零写盘）。 */
+    /** 点击发送后立即乐观上屏的用户消息气泡（避免等待整轮结束才显示自己发出的问题）。 */
+    var pendingUserMessage: AgentThreadMessage? by mutableStateOf(null)
+        private set
+
+    /** 流式推理进行期间的内存增量状态（零写盘，严格在主线程安全更新）。 */
     var liveProgress: AgentHarnessProgress? by mutableStateOf(null)
         private set
 
@@ -133,6 +152,12 @@ internal class WorkspaceAgentHarnessController(
     val selectedThreadEntry: WorkspaceAgentThreadEntry?
         get() = threads.firstOrNull { it.id == selectedThreadId }
 
+    /** 返回属于当前选中会话的乐观上屏用户消息（仅在对应会话生成期间非空）。 */
+    val pendingUserMessageForSelected: AgentThreadMessage?
+        get() = pendingUserMessage?.takeIf {
+            runningThreadId != null && (runningThreadId == selectedThreadId || selectedThreadId == null)
+        }
+
     /** 当前工作区已启用的模型列表。 */
     val enabledModels: List<AiModelConfig>
         get() = workspace.agentSettings.snapshot?.config?.models?.filter { it.enabled }.orEmpty()
@@ -145,11 +170,15 @@ internal class WorkspaceAgentHarnessController(
     val recentTopThreads: List<WorkspaceAgentThreadEntry>
         get() = threads.filterNot { it.thread.archived }.take(5)
 
-    /** 侧栏「最近笔记」默认展示的 Top 5 笔记（排除受保护系统页，侧栏内点击零跳序）。 */
+    /** 侧栏「最近笔记」默认展示的 Top 5 普通笔记（排除受保护系统页与内置「记忆」类型避免刷屏，点击零跳序）。 */
     val recentTopNotes: List<EditorDocument>
         get() {
+            val tagDefs = workspace.editorState.tagDefinitions
             val allDocs = workspace.editorState.visibleDocuments
-                .filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.id) }
+                .filterNot { doc ->
+                    SystemDatabaseDefinitions.isProtectedSystemPage(doc.id) ||
+                        MemoryNoteSchemas.isMemoryNote(doc.note, tagDefs)
+                }
             if (workspace.editorState.filterText.isNotBlank()) return allDocs.take(5)
             val orderedIds = syncStableRecentNoteOrder(recentNoteOrder, allDocs)
             val byId = allDocs.associateBy { it.id }
@@ -206,10 +235,14 @@ internal class WorkspaceAgentHarnessController(
         }
     }
 
-    /** 同步最近笔记稳定列表，保留已有顺序并剔除已删除项。 */
+    /** 同步最近笔记稳定列表，保留已有顺序并剔除已删除项及「记忆」类型笔记。 */
     fun syncRecentNotes() {
+        val tagDefs = workspace.editorState.tagDefinitions
         val cleanDocs = workspace.editorState.documents
-            .filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.id) }
+            .filterNot { doc ->
+                SystemDatabaseDefinitions.isProtectedSystemPage(doc.id) ||
+                    MemoryNoteSchemas.isMemoryNote(doc.note, tagDefs)
+            }
         recentNoteOrder = syncStableRecentNoteOrder(recentNoteOrder, cleanDocs)
     }
 
@@ -217,6 +250,7 @@ internal class WorkspaceAgentHarnessController(
     fun selectNoteFromSidebarRecent(noteId: ObjectId) {
         fullScreenAgentActive = false
         allNotesPageActive = false
+        memoryCenterPageActive = false
         showReturnToAgentPill = false
         workspace.editorState.selectDocument(noteId)
     }
@@ -224,7 +258,14 @@ internal class WorkspaceAgentHarnessController(
     /** 在新建笔记、从「全部笔记」/搜索弹窗/引用角标打开或保存编辑时将目标笔记提升至「最近笔记」首位。 */
     fun promoteRecentNote(noteId: ObjectId) {
         if (SystemDatabaseDefinitions.isProtectedSystemPage(noteId)) return
-        val base = syncStableRecentNoteOrder(recentNoteOrder, workspace.editorState.documents)
+        val tagDefs = workspace.editorState.tagDefinitions
+        val targetDoc = workspace.editorState.documents.firstOrNull { it.id == noteId }
+        if (targetDoc != null && MemoryNoteSchemas.isMemoryNote(targetDoc.note, tagDefs)) return
+        val cleanDocs = workspace.editorState.documents.filterNot { doc ->
+            SystemDatabaseDefinitions.isProtectedSystemPage(doc.id) ||
+                MemoryNoteSchemas.isMemoryNote(doc.note, tagDefs)
+        }
+        val base = syncStableRecentNoteOrder(recentNoteOrder, cleanDocs)
         recentNoteOrder = listOf(noteId) + base.filterNot { it == noteId }
     }
 
@@ -232,6 +273,15 @@ internal class WorkspaceAgentHarnessController(
     fun openAllNotesPage() {
         fullScreenAgentActive = false
         allNotesPageActive = true
+        memoryCenterPageActive = false
+        showReturnToAgentPill = false
+    }
+
+    /** 打开系统内置「记忆中心」Database 页面。 */
+    fun openMemoryCenterPage() {
+        fullScreenAgentActive = false
+        allNotesPageActive = false
+        memoryCenterPageActive = true
         showReturnToAgentPill = false
     }
 
@@ -242,6 +292,7 @@ internal class WorkspaceAgentHarnessController(
         applySelectedThreadToComposer(target)
         if (openFullScreen) {
             allNotesPageActive = false
+            memoryCenterPageActive = false
             companionVisible = false
             fullScreenAgentActive = true
         } else {
@@ -272,6 +323,7 @@ internal class WorkspaceAgentHarnessController(
     fun expandCompanionToFullScreen() {
         companionVisible = false
         allNotesPageActive = false
+        memoryCenterPageActive = false
         showReturnToAgentPill = false
         fullScreenAgentActive = true
     }
@@ -299,6 +351,7 @@ internal class WorkspaceAgentHarnessController(
         citationStatuses = emptyMap()
         if (openFullScreen) {
             allNotesPageActive = false
+            memoryCenterPageActive = false
             companionVisible = false
             fullScreenAgentActive = true
         } else {
@@ -312,6 +365,9 @@ internal class WorkspaceAgentHarnessController(
         selectedModelId = model?.id ?: modelId
         thinkingEffort = coerceThinkingEffortForModel(effort, model)
         retrievalScope = coerceRetrievalScopeForModel(retrievalScope, model)
+        if (model?.toolsState == AiModelToolsState.CHAT_ONLY) {
+            webSearchEnabled = false
+        }
         syncComposerDraftInMemory()
     }
 
@@ -319,6 +375,16 @@ internal class WorkspaceAgentHarnessController(
     fun toggleRetrievalScope() {
         val next = if (retrievalScope == AiRetrievalScope.CITED_ONLY) AiRetrievalScope.ALL_NOTES else AiRetrievalScope.CITED_ONLY
         retrievalScope = coerceRetrievalScopeForModel(next, effectiveModel)
+        syncComposerDraftInMemory()
+    }
+
+    /** 切换当前会话的联网搜索开关（仅支持工具调用的模型可启用，默认关闭）。 */
+    fun toggleWebSearch() {
+        if (effectiveModel?.toolsState == AiModelToolsState.CHAT_ONLY) {
+            webSearchEnabled = false
+        } else {
+            webSearchEnabled = !webSearchEnabled
+        }
         syncComposerDraftInMemory()
     }
 
@@ -376,27 +442,62 @@ internal class WorkspaceAgentHarnessController(
             selectedThreadId = created.id
         }
         val refsSnapshot = activeContextRefs.filterNot { isContextRefLockedInEditor(it, workspace.editorState, emptySet()) }
+        val effectiveWebSearch = webSearchEnabled && effectiveModel?.toolsState != AiModelToolsState.CHAT_ONLY
+
+        // 1. 立即乐观上屏本轮用户提问与初始「连接中」进度，彻底消除发送后白屏无反馈的延迟感
         promptDraft = ""
         runningThreadId = targetEntry.id
-        liveProgress = null
+        pendingUserMessage = AgentThreadMessage(
+            id = "pending-user-${targetEntry.id.value}-${targetEntry.thread.messages.size}",
+            role = AiChatRole.USER,
+            content = prompt,
+            createdAt = "",
+            contextRefs = refsSnapshot,
+        )
+        liveProgress = AgentHarnessProgress(
+            threadId = targetEntry.id,
+            assistantMessageId = "pending-assistant-${targetEntry.id.value}",
+            streamingContent = "",
+            streamingThinking = "",
+            toolTraces = emptyList(),
+            sources = emptyList(),
+            stage = AgentTurnStage.CONNECTING,
+        )
+
+        // 2. 使用 CONFLATED Channel 将 IO 线程的流式进度切回调用方 UI 主线程原子提交，杜绝跨线程丢帧或延迟重组
+        val progressChannel = Channel<AgentHarnessProgress>(Channel.CONFLATED)
         try {
-            val result = gateway.runTurn(
-                threadId = targetEntry.id,
-                userPrompt = prompt,
-                contextRefs = refsSnapshot,
-                selectedModelId = effectiveModel?.id ?: selectedModelId,
-                thinkingEffort = thinkingEffort,
-                retrievalScope = coerceRetrievalScopeForModel(retrievalScope, effectiveModel),
-                onProgress = { progress ->
-                    if (workspace.workspaceSessionMarker === marker) {
-                        liveProgress = progress
-                        if (progress.blockedRefIds.isNotEmpty()) blockedRefIds = blockedRefIds + progress.blockedRefIds
+            val result = coroutineScope {
+                val collectorJob = launch {
+                    for (progress in progressChannel) {
+                        if (workspace.workspaceSessionMarker === marker) {
+                            liveProgress = progress
+                            if (progress.blockedRefIds.isNotEmpty()) {
+                                blockedRefIds = blockedRefIds + progress.blockedRefIds
+                            }
+                        }
                     }
-                },
-            )
+                }
+                try {
+                    gateway.runTurn(
+                        threadId = targetEntry.id,
+                        userPrompt = prompt,
+                        contextRefs = refsSnapshot,
+                        selectedModelId = effectiveModel?.id ?: selectedModelId,
+                        thinkingEffort = thinkingEffort,
+                        retrievalScope = coerceRetrievalScopeForModel(retrievalScope, effectiveModel),
+                        webSearchEnabled = effectiveWebSearch,
+                        onProgress = { progress -> progressChannel.trySend(progress) },
+                    )
+                } finally {
+                    progressChannel.close()
+                    collectorJob.join()
+                }
+            }
             if (workspace.workspaceSessionMarker !== marker) return
             blockedRefIds = result.output.blockedRefIds
             activeContextRefs = result.entry.thread.activeContextRefs
+            webSearchEnabled = result.entry.thread.webSearchEnabled
             threads = (listOf(result.entry) + threads.filterNot { it.id == result.entry.id }).sortedWith(
                 compareByDescending<WorkspaceAgentThreadEntry> { it.thread.lastMessageAt }
                     .thenByDescending { it.thread.createdAt }
@@ -412,8 +513,10 @@ internal class WorkspaceAgentHarnessController(
                 turnErrorCode = "turn_failed"
             }
         } finally {
+            progressChannel.close()
             if (workspace.workspaceSessionMarker === marker) {
                 runningThreadId = null
+                pendingUserMessage = null
                 liveProgress = null
             }
         }
@@ -430,8 +533,8 @@ internal class WorkspaceAgentHarnessController(
         mediumSidebarExpandedOverride = false; historyDialogOpen = false; showReturnToAgentPill = false
         threads = emptyList(); selectedThreadId = null; promptDraft = ""
         activeContextRefs = emptyList(); blockedRefIds = emptySet(); selectedModelId = null
-        thinkingEffort = AiThinkingEffort.OFF; retrievalScope = AiRetrievalScope.CITED_ONLY
-        runningThreadId = null; liveProgress = null; citationStatuses = emptyMap()
+        thinkingEffort = AiThinkingEffort.OFF; retrievalScope = AiRetrievalScope.CITED_ONLY; webSearchEnabled = false
+        runningThreadId = null; pendingUserMessage = null; liveProgress = null; citationStatuses = emptyMap()
         highlightedCitation = null; turnErrorCode = null; activeReviewProposalId = null
         proposalBusy = false; proposalNoticeCode = null; composerFocusVersion = 0
         compactionBusy = false; editorToastMessage = null; recentNoteOrder = emptyList(); loadedForMarker = null
@@ -450,6 +553,7 @@ internal class WorkspaceAgentHarnessController(
         selectedModelId = model?.id ?: entry.thread.selectedModelId
         thinkingEffort = coerceThinkingEffortForModel(entry.thread.thinkingEffort, model)
         retrievalScope = coerceRetrievalScopeForModel(entry.thread.retrievalScope, model)
+        webSearchEnabled = entry.thread.webSearchEnabled && model?.toolsState != AiModelToolsState.CHAT_ONLY
         activeContextRefs = entry.thread.activeContextRefs
     }
 
@@ -467,6 +571,7 @@ internal class WorkspaceAgentHarnessController(
                     selectedModelId = selectedModelId,
                     thinkingEffort = thinkingEffort,
                     retrievalScope = retrievalScope,
+                    webSearchEnabled = webSearchEnabled,
                     activeContextRefs = activeContextRefs,
                 ),
             ),

@@ -3,6 +3,57 @@ package com.oruke.tagloom.core.index
 import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
+import com.oruke.tagloom.core.vector.VectorSearchHit
+import kotlinx.serialization.Serializable
+
+/**
+ * 描述存储在可重建加密 SQLite 派生索引中的单条 Block 语义向量记录。
+ */
+@Serializable
+data class NoteBlockVectorRecord(
+    /** 所属笔记 ID。 */
+    val noteId: ObjectId,
+    /** 对应段落 Block ID（整篇聚合向量可使用固定哨兵 ID）。 */
+    val blockId: BlockId,
+    /** 原文摘要哈希，用于增量跳过未变动内容的重复向量化。 */
+    val contentHash: String,
+    /** 规范化浮点向量数组。 */
+    val vector: FloatArray,
+    /** 写入向量时的 UTC 时间戳。 */
+    val updatedAt: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is NoteBlockVectorRecord) return false
+        return noteId == other.noteId &&
+            blockId == other.blockId &&
+            contentHash == other.contentHash &&
+            vector.contentEquals(other.vector) &&
+            updatedAt == other.updatedAt
+    }
+
+    override fun hashCode(): Int {
+        var result = noteId.hashCode()
+        result = 31 * result + blockId.hashCode()
+        result = 31 * result + contentHash.hashCode()
+        result = 31 * result + vector.contentHashCode()
+        result = 31 * result + updatedAt.hashCode()
+        return result
+    }
+}
+
+/**
+ * 描述可重建派生索引中记录的一条记忆命中统计。
+ */
+@Serializable
+data class MemoryAccessStat(
+    /** 记忆笔记 ID。 */
+    val noteId: ObjectId,
+    /** 累计召回命中次数。 */
+    val accessCount: Long,
+    /** 最近一次命中时间（UTC ISO-8601）。 */
+    val lastAccessedAt: String,
+)
 
 /**
  * 定义可删除、可从已确认快照重建的本地搜索索引边界。
@@ -80,6 +131,82 @@ interface SearchIndexPort {
      * 删除全部派生数据和 checkpoint，但保留数据库结构。
      */
     suspend fun clear()
+
+    /**
+     * 在本地可重建派生表中记录记忆召回命中时间与次数，绝不触发权威 Note 快照或 Change 写入。
+     *
+     * @param noteIds 本次命中的记忆笔记 ID 列表。
+     * @param accessedAt 本次命中 UTC 时间戳。
+     */
+    suspend fun recordMemoryAccess(
+        noteIds: List<ObjectId>,
+        accessedAt: String,
+    ) {}
+
+    /**
+     * 批量读取指定记忆的本地派生命中统计。
+     *
+     * @param noteIds 待查询记忆 ID 集合。
+     * @return 按笔记 ID 映射的命中统计。
+     */
+    suspend fun readMemoryAccessStats(noteIds: Set<ObjectId>): Map<ObjectId, MemoryAccessStat> = emptyMap()
+
+    /**
+     * 为有效 `AiAccessPolicy == ALLOW` 的笔记原子替换其派生语义向量记录。
+     *
+     * @param noteId 目标笔记 ID。
+     * @param modelFingerprint 当前激活的 Embedding 模型指纹。
+     * @param vectors 该笔记对应的向量记录列表。
+     */
+    suspend fun upsertNoteVectors(
+        noteId: ObjectId,
+        modelFingerprint: String,
+        vectors: List<NoteBlockVectorRecord>,
+    ) {}
+
+    /**
+     * 移除指定笔记的所有派生语义向量（笔记删除或 `AiAccessPolicy` 收紧为 `REFERENCE_ONLY`/`LOCKED` 时必须立即调用）。
+     *
+     * @param noteId 待清理笔记 ID。
+     */
+    suspend fun removeNoteVectors(noteId: ObjectId) {}
+
+    /**
+     * 读取指定笔记在特定模型指纹下已缓存的 `(blockId -> contentHash)`，用于增量跳过未改动段落。
+     *
+     * @param noteId 目标笔记 ID。
+     * @param modelFingerprint 当前激活模型指纹。
+     * @return 已存在向量的内容哈希映射。
+     */
+    suspend fun readNoteVectorHashes(
+        noteId: ObjectId,
+        modelFingerprint: String,
+    ): Map<BlockId, String> = emptyMap()
+
+    /**
+     * 清理不属于当前模型指纹的旧向量记录，避免不同维度/空间的向量混用。
+     *
+     * @param activeModelFingerprint 当前激活模型指纹；为空时清空全部向量。
+     */
+    suspend fun pruneVectorsForModel(activeModelFingerprint: String?) {}
+
+    /**
+     * 在分页前遵守 `allowedNoteIds` 与 `allowedAiPolicies` 门禁的前提下执行本地加密向量余弦相似度召回。
+     *
+     * @param queryVector 查询语句的嵌入向量。
+     * @param modelFingerprint 当前激活模型指纹。
+     * @param limit 最大返回 Block 命中数。
+     * @param allowedNoteIds 可选笔记白名单。
+     * @param allowedAiPolicies 可选 AI 访问策略白名单（Agent 召回必须限定为 `ALLOW`）。
+     * @return 按余弦相似度降序排列的命中列表。
+     */
+    suspend fun searchVectors(
+        queryVector: FloatArray,
+        modelFingerprint: String,
+        limit: Int = 50,
+        allowedNoteIds: Set<ObjectId>? = null,
+        allowedAiPolicies: Set<AiAccessPolicy>? = setOf(AiAccessPolicy.ALLOW),
+    ): List<VectorSearchHit> = emptyList()
 
     /**
      * 关闭底层索引连接并销毁适配器持有的会话密钥。

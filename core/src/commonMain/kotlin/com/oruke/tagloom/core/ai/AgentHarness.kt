@@ -1,10 +1,13 @@
 package com.oruke.tagloom.core.ai
 
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 
 /**
  * 描述流式生成与工具循环进行期间向纯内存 UI 视图发出的实时增量状态（不触发任何磁盘写入）。
  */
+@Serializable
 data class AgentHarnessProgress(
     /** 当前会话对象 ID。 */
     val threadId: com.oruke.tagloom.core.model.ObjectId,
@@ -16,16 +19,24 @@ data class AgentHarnessProgress(
     val streamingThinking: String,
     /** 已执行完毕或进行中的工具轨迹列表。 */
     val toolTraces: List<AgentToolTrace>,
-    /** 当前轮次已在 `SourceLedger` 登记的真实来源列表。 */
+    /** 当前轮次已在 `SourceLedger` 登记的真实本地笔记来源列表。 */
     val sources: List<AgentSourceEntry>,
     /** 当前轮次已预演生成的待确认细粒度修改提案列表。 */
     val proposals: List<AgentMutationProposal> = emptyList(),
     /** 因策略变为 `LOCKED` 而被自动拦截未发送的 `@` 引用 ID 集合。 */
     val blockedRefIds: Set<String> = emptySet(),
+    /** 当前流式回合所处的实时执行阶段（连接中 / 思考中 / 准备工具 / 执行工具 / 生成正文中）。 */
+    val stage: AgentTurnStage = AgentTurnStage.CONNECTING,
+    /** 当前正在准备或执行的工具函数名；空闲时为空。 */
+    val activeToolName: String? = null,
+    /** 当前阶段面向界面的简短中文动态状态标签。 */
+    val activeToolLabel: String? = null,
+    /** 当前轮次联网工具真实读取到的公开网页来源列表。 */
+    val webSources: List<AgentWebSource> = emptyList(),
 )
 
 /**
- * 描述调用内置 [AgentHarness] 执行单轮问答、只读工具与受控修改提案循环的输入上下文。
+ * 描述调用内置 [AgentHarness] 执行单轮问答、只读工具、统一联网工具与受控修改提案循环的输入上下文。
  */
 data class AgentHarnessTurnInput(
     /** 当前会话快照载荷。 */
@@ -52,11 +63,18 @@ data class AgentHarnessTurnInput(
     val isStoppedByUser: () -> Boolean = { false },
     /** 触发窗口 `80%` 自动压缩时生成不透明压缩节点 ID 的工厂。 */
     val compactionIdFactory: () -> String = { "compact-${assistantMessageId}" },
+    /** 本轮会话是否由用户显式开启了联网搜索（默认跟随会话设置）。 */
+    val webSearchEnabled: Boolean = thread.webSearchEnabled,
+    /** 仅在已解锁会话内存中按需解析的搜索引擎 API Key（Tavily / Brave / SearXNG）；免 Key 模式为空。 */
+    val resolvedWebSearchApiKey: String? = null,
+    /** 当前会话是否为不落盘的无痕会话（无痕会话严格禁止直接写入记忆）。 */
+    val isIncognito: Boolean = false,
 )
 
 /**
  * 描述内置 [AgentHarness] 单轮运行完成（或被用户手动停止）后的确定性内存结果，供调用方执行单次低频持久化。
  */
+@Serializable
 data class AgentHarnessTurnOutput(
     /** 追加了本轮用户消息、助手回复、待审阅提案、累计 Token 账单与最新上下文分段基准的完整会话。 */
     val updatedThread: AgentThread,
@@ -79,9 +97,11 @@ data class AgentHarnessTurnOutput(
  * 驱动多步流式推理循环、维护防幻觉 [SourceLedger] 来源编号、合并同篇笔记细粒度 Diff 提案并计算混合上下文水位基准。
  *
  * @param streamPort 底层可取消流式模型通信端口。
+ * @param webSearchPort 可选统一联网搜索与防 SSRF 公开网页读取端口（仅在用户开启联网开关时调用）。
  */
 class AgentHarness(
     private val streamPort: AiStreamPort,
+    private val webSearchPort: AiWebSearchPort? = null,
 ) {
     /**
      * 执行一轮完整的用户提问、受控只读检索与写提案预演循环。
@@ -101,6 +121,20 @@ class AgentHarness(
         val resolvedContext = workspacePort.resolveExplicitContext(input.contextRefs, budget)
         val validContextRefs = input.contextRefs.filterNot { ref -> ref.id in resolvedContext.blockedRefIds }
         val ledger = SourceLedger()
+        val coreMemoriesPayload = if (input.preferences.autoInjectCoreMemories) {
+            workspacePort.loadCoreMemoriesPromptContext(maxCharacters = (budget.maxCharacters / 3).coerceIn(1_500, 6_000))
+        } else {
+            AgentResolvedContextPayload("", emptyList(), emptySet(), false)
+        }
+        coreMemoriesPayload.sources.forEach { candidate ->
+            ledger.register(
+                noteId = candidate.noteId,
+                noteTitle = candidate.noteTitle,
+                blockId = candidate.blockId,
+                revision = candidate.revision,
+                rawExcerpt = candidate.excerpt,
+            )
+        }
         resolvedContext.sources.forEach { candidate ->
             ledger.register(
                 noteId = candidate.noteId,
@@ -117,8 +151,23 @@ class AgentHarness(
             input.thread.retrievalScope
         }
         val canUseTools = input.model.toolsState != AiModelToolsState.CHAT_ONLY
-        val exposedTools = if (canUseTools) AgentReadToolCatalog.allDefinitions else emptyList()
-        val systemPrompt = AgentHarnessPromptService.buildSystemPrompt(effectiveScope, canUseTools)
+        val canDirectWriteMemory = canUseTools && input.preferences.allowDirectMemoryWrite && !input.isIncognito
+        val effectiveWebSearch = canUseTools && input.webSearchEnabled && webSearchPort != null
+        val exposedTools = if (canUseTools) {
+            AgentReadToolCatalog.allDefinitions +
+                (if (canDirectWriteMemory) AgentReadToolCatalog.directMemoryWriteDefinitions else emptyList()) +
+                (if (effectiveWebSearch) AgentWebToolCatalog.definitions else emptyList())
+        } else {
+            emptyList()
+        }
+        val systemPrompt = AgentHarnessPromptService.buildSystemPrompt(
+            scope = effectiveScope,
+            canUseTools = canUseTools,
+            allowGeneralKnowledge = input.preferences.allowGeneralKnowledge,
+            webSearchEnabled = effectiveWebSearch,
+            canDirectWriteMemory = canDirectWriteMemory,
+            coreMemoriesBlock = coreMemoriesPayload.formattedContextBlock,
+        )
         val userMessage = AgentThreadMessage(
             id = input.userMessageId,
             role = AiChatRole.USER,
@@ -137,10 +186,14 @@ class AgentHarness(
 
         val toolTraces = mutableListOf<AgentToolTrace>()
         val turnProposals = mutableListOf<AgentMutationProposal>()
+        val webSourcesByUrl = linkedMapOf<String, AgentWebSource>()
         val contentBuffer = StringBuilder()
         val thinkingBuffer = StringBuilder()
         var turnUsage = AiTokenUsage()
         var latestStepInputTokens = 0
+        var currentStage = AgentTurnStage.CONNECTING
+        var currentToolName: String? = null
+        var currentToolLabel: String? = null
         val guardrails = mutableListOf<String>()
         if (resolvedContext.truncatedByBudget) {
             guardrails += "已按单轮上下文预算（最多 ${budget.maxNotes} 篇笔记 / ${budget.maxBlocks} 个段落）自动裁剪显式引用内容"
@@ -157,6 +210,10 @@ class AgentHarness(
                     sources = ledger.entries(),
                     proposals = turnProposals.toList(),
                     blockedRefIds = resolvedContext.blockedRefIds,
+                    stage = currentStage,
+                    activeToolName = currentToolName,
+                    activeToolLabel = currentToolLabel,
+                    webSources = webSourcesByUrl.values.toList(),
                 ),
             )
         }
@@ -174,6 +231,11 @@ class AgentHarness(
             var round = 0
             while (round < maxRounds) {
                 round += 1
+                currentStage = AgentTurnStage.CONNECTING
+                currentToolName = null
+                currentToolLabel = null
+                emitProgress()
+
                 val stepContent = StringBuilder()
                 val readyCalls = mutableListOf<AiToolCall>()
                 var stepUsage: AiTokenUsage? = null
@@ -189,12 +251,22 @@ class AgentHarness(
                 ).collect { event ->
                     when (event) {
                         is AiStreamEvent.TextDelta -> {
+                            currentStage = AgentTurnStage.GENERATING
+                            currentToolName = null
+                            currentToolLabel = null
                             stepContent.append(event.text)
                             contentBuffer.append(event.text)
                             emitProgress()
                         }
                         is AiStreamEvent.ThinkingDelta -> {
+                            currentStage = AgentTurnStage.THINKING
                             thinkingBuffer.append(event.text)
+                            emitProgress()
+                        }
+                        is AiStreamEvent.ToolCallStarted -> {
+                            currentStage = AgentTurnStage.TOOL_PREPARING
+                            currentToolName = event.name
+                            currentToolLabel = AgentReadToolCatalog.describeRunningAction(event.name)
                             emitProgress()
                         }
                         is AiStreamEvent.ToolCallReady -> {
@@ -203,9 +275,7 @@ class AgentHarness(
                         is AiStreamEvent.Completed -> {
                             stepUsage = event.usage
                         }
-                        is AiStreamEvent.ToolCallStarted,
-                        is AiStreamEvent.ToolCallArgumentsDelta,
-                        -> Unit
+                        is AiStreamEvent.ToolCallArgumentsDelta -> Unit
                     }
                 }
 
@@ -227,9 +297,57 @@ class AgentHarness(
                 )
 
                 for (call in readyCalls) {
-                    val readTool = AgentReadToolCatalog.resolveReadTool(call.name)
-                    val proposalTool = if (readTool == null) AgentReadToolCatalog.resolveProposalTool(call.name) else null
-                    when {
+                    // 1. 先写入 RUNNING 态步骤并实时推送，让界面在工具耗时期间立即展示正在执行什么
+                    val runningSummary = AgentReadToolCatalog.describeRunningAction(call.name, call.argumentsJson)
+                    val traceIndex = toolTraces.size
+                    toolTraces += AgentToolTrace(
+                        callId = call.callId,
+                        toolName = call.name,
+                        summary = runningSummary,
+                        succeeded = true,
+                        status = AgentToolTraceStatus.RUNNING,
+                    )
+                    currentStage = AgentTurnStage.TOOL_RUNNING
+                    currentToolName = call.name
+                    currentToolLabel = runningSummary
+                    emitProgress()
+
+                    // 2. 分发执行工作区只读工具、写提案工具或统一联网工具，并记录精确耗时
+                    val stepMark = TimeSource.Monotonic.markNow()
+                    val isWebTool = AgentWebToolCatalog.isWebTool(call.name)
+                    val readTool = if (!isWebTool) AgentReadToolCatalog.resolveReadTool(call.name) else null
+                    val directMemoryTool = if (!isWebTool && readTool == null && canDirectWriteMemory) {
+                        AgentReadToolCatalog.resolveDirectMemoryWriteTool(call.name)
+                    } else {
+                        null
+                    }
+                    val proposalTool = if (!isWebTool && readTool == null && directMemoryTool == null) {
+                        AgentReadToolCatalog.resolveProposalTool(call.name)
+                    } else {
+                        null
+                    }
+                    val completedTrace: AgentToolTrace = when {
+                        isWebTool && effectiveWebSearch -> {
+                            val outcome = AgentWebToolExecutor.execute(
+                                callId = call.callId,
+                                toolName = call.name,
+                                argumentsJson = call.argumentsJson,
+                                preferences = input.preferences,
+                                resolvedWebSearchApiKey = input.resolvedWebSearchApiKey,
+                                maxResultCharacters = budget.maxCharacters,
+                                webSearchPort = requireNotNull(webSearchPort),
+                            )
+                            outcome.webSources.forEach { src ->
+                                webSourcesByUrl.putIfAbsentCompat(src.url, src)
+                            }
+                            conversationMessages += AiChatMessage(
+                                role = AiChatRole.TOOL,
+                                content = outcome.resultJson,
+                                toolCallId = call.callId,
+                                toolName = call.name,
+                            )
+                            outcome.trace
+                        }
                         readTool != null -> {
                             val outcome = workspacePort.executeReadTool(
                                 callId = call.callId,
@@ -248,7 +366,6 @@ class AgentHarness(
                                     rawExcerpt = raw.excerpt,
                                 ).sourceIndex
                             }.distinct()
-                            toolTraces += outcome.trace
                             val enrichedToolContent = if (assignedIndices.isEmpty()) {
                                 outcome.resultJson
                             } else {
@@ -261,6 +378,31 @@ class AgentHarness(
                                 toolCallId = call.callId,
                                 toolName = call.name,
                             )
+                            outcome.trace
+                        }
+                        directMemoryTool != null -> {
+                            val outcome = workspacePort.executeDirectMemoryWrite(
+                                callId = call.callId,
+                                tool = directMemoryTool,
+                                argumentsJson = call.argumentsJson,
+                                maxResultCharacters = budget.maxCharacters,
+                            )
+                            outcome.sources.forEach { raw ->
+                                ledger.register(
+                                    noteId = raw.noteId,
+                                    noteTitle = raw.noteTitle,
+                                    blockId = raw.blockId,
+                                    revision = raw.revision,
+                                    rawExcerpt = raw.excerpt,
+                                )
+                            }
+                            conversationMessages += AiChatMessage(
+                                role = AiChatRole.TOOL,
+                                content = outcome.resultJson,
+                                toolCallId = call.callId,
+                                toolName = call.name,
+                            )
+                            outcome.trace
                         }
                         proposalTool != null -> {
                             val outcome = workspacePort.prepareWriteProposal(
@@ -271,7 +413,6 @@ class AgentHarness(
                                 retrievalScope = effectiveScope,
                                 activeRefs = validContextRefs,
                             )
-                            toolTraces += outcome.trace
                             outcome.proposal?.let { generated ->
                                 coalesceOrAppendProposal(turnProposals, generated)
                             }
@@ -281,28 +422,39 @@ class AgentHarness(
                                 toolCallId = call.callId,
                                 toolName = call.name,
                             )
+                            outcome.trace
                         }
                         else -> {
                             val unsupportedJson = """{"error":"tool_not_allowed"}"""
-                            toolTraces += AgentToolTrace(
-                                callId = call.callId,
-                                toolName = call.name,
-                                summary = "拒绝未开放工具 ${call.name}",
-                                succeeded = false,
-                            )
                             conversationMessages += AiChatMessage(
                                 role = AiChatRole.TOOL,
                                 content = unsupportedJson,
                                 toolCallId = call.callId,
                                 toolName = call.name,
                             )
+                            AgentToolTrace(
+                                callId = call.callId,
+                                toolName = call.name,
+                                summary = "拒绝未开放工具 ${call.name}",
+                                succeeded = false,
+                                status = AgentToolTraceStatus.FAILED,
+                            )
                         }
                     }
+                    val elapsedMillis = stepMark.elapsedNow().inWholeMilliseconds.coerceAtLeast(1L)
+                    toolTraces[traceIndex] = completedTrace.copy(
+                        status = if (completedTrace.succeeded) AgentToolTraceStatus.SUCCEEDED else AgentToolTraceStatus.FAILED,
+                        durationMillis = elapsedMillis,
+                    )
                     emitProgress()
                 }
 
                 if (round == maxRounds) {
                     guardrails += "已达到单轮最大工具循环步数（$maxRounds 步），以下基于已获取证据总结回答"
+                    currentStage = AgentTurnStage.CONNECTING
+                    currentToolName = null
+                    currentToolLabel = null
+                    emitProgress()
                     streamPort.stream(
                         AiStreamRequest(
                             connection = input.connection,
@@ -310,7 +462,7 @@ class AgentHarness(
                             modelId = input.model.modelId,
                             messages = conversationMessages + AiChatMessage(
                                 role = AiChatRole.USER,
-                                content = "已达到单轮最大工具读取步数，请直接基于上面已经获取到的笔记证据与待确认提案给出准确回答，并标注已登记的 [序号] 来源角标。",
+                                content = "已达到单轮最大工具读取步数，请直接基于上面已经获取到的笔记证据、联网资料与待确认提案给出准确回答，并标注已登记的 [序号] 来源角标。",
                             ),
                             tools = emptyList(),
                             thinkingEffort = effectiveThinking,
@@ -318,10 +470,12 @@ class AgentHarness(
                     ).collect { event ->
                         when (event) {
                             is AiStreamEvent.TextDelta -> {
+                                currentStage = AgentTurnStage.GENERATING
                                 contentBuffer.append(event.text)
                                 emitProgress()
                             }
                             is AiStreamEvent.ThinkingDelta -> {
+                                currentStage = AgentTurnStage.THINKING
                                 thinkingBuffer.append(event.text)
                                 emitProgress()
                             }
@@ -343,6 +497,16 @@ class AgentHarness(
                 throw cancelled
             }
             stoppedByUser = true
+            // 落盘前收敛所有停留在 RUNNING 的工具步骤，绝不把进行中态写入加密快照
+            for (idx in toolTraces.indices) {
+                if (toolTraces[idx].status == AgentToolTraceStatus.RUNNING) {
+                    toolTraces[idx] = toolTraces[idx].copy(
+                        summary = "${toolTraces[idx].summary.removeSuffix("…")}（已停止）",
+                        succeeded = false,
+                        status = AgentToolTraceStatus.FAILED,
+                    )
+                }
+            }
         }
 
         val completedAt = input.nowIsoProvider()
@@ -363,6 +527,7 @@ class AgentHarness(
             createdAt = completedAt,
             toolTraces = toolTraces.toList(),
             sources = ledger.entries(),
+            webSources = webSourcesByUrl.values.toList(),
             usage = finalUsage,
             stoppedByUser = stoppedByUser,
             guardrailNotice = guardrails.takeIf { it.isNotEmpty() }?.joinToString("；"),
@@ -391,6 +556,7 @@ class AgentHarness(
             lastMessageAt = completedAt,
             selectedModelId = input.model.id,
             retrievalScope = effectiveScope,
+            webSearchEnabled = input.webSearchEnabled,
             activeContextRefs = validContextRefs,
             messages = updatedMessages,
             proposals = input.thread.proposals + turnProposals,
@@ -474,5 +640,17 @@ class AgentHarness(
         AgentProposalItemKind.CUSTOM_TAG -> "meta:customTag"
         AgentProposalItemKind.PROPERTY -> "meta:prop:${item.propertyId?.value.orEmpty()}"
         else -> null
+    }
+
+    /**
+     * 跨平台兼容的按缺省插入扩展，避免在 `commonMain` 依赖 JVM 专属 `Map.putIfAbsent`。
+     *
+     * @param key 目标去重键。
+     * @param value 待写入值。
+     */
+    private fun MutableMap<String, AgentWebSource>.putIfAbsentCompat(key: String, value: AgentWebSource) {
+        if (!containsKey(key)) {
+            this[key] = value
+        }
     }
 }

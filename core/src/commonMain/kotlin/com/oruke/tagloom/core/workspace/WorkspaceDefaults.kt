@@ -17,6 +17,9 @@ object WorkspaceDefaults {
     /** 系统内置默认笔记「全部笔记」虚拟容器页身份，在根 Database 投影中自动排除自身以避免自指循环。 */
     val BUILTIN_ALL_NOTES_PAGE_ID: ObjectId = ObjectId("builtin-all-notes-page")
 
+    /** 系统内置「记忆中心」虚拟容器页身份，在根与记忆 Database 投影中自动排除自身。 */
+    val BUILTIN_MEMORY_CENTER_PAGE_ID: ObjectId = ObjectId("builtin-memory-center-page")
+
     /** MVP 文本属性的稳定 ID。 */
     val DEFAULT_TEXT_PROPERTY_ID: PropertyId = PropertyId("default-note-text-property")
 

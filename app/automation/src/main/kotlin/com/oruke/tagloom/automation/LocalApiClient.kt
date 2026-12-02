@@ -83,7 +83,18 @@ class LocalApiClient(
     suspend fun cancel(callId: String): LocalCallResponse = request("/v1/calls/${safeId(callId)}", HttpMethod.Delete, null, LocalCallResponse.serializer())
 
     /**
-     * 创建一个独立、当前会话有效的授权。
+     * 列出当前所有临时与持久化外部 Agent 授权摘要（仅 owner 可调用）。
+     * @return 不包含 Token 明文的授权列表。
+     */
+    suspend fun grants(): List<LocalGrantSummary> = request(
+        "/v1/grants",
+        HttpMethod.Get,
+        null,
+        kotlinx.serialization.builtins.ListSerializer(LocalGrantSummary.serializer()),
+    )
+
+    /**
+     * 创建一个独立、当前会话有效或持久化可撤销的授权。
      * @param input owner 明确指定的范围。
      * @return 一次性 Token 响应，禁止写入日志。
      */

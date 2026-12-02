@@ -1,8 +1,8 @@
 package com.oruke.tagloom.ui
 
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,14 +30,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.oruke.tagloom.capability.TagloomCapabilities
 import com.oruke.tagloom.TagloomAppState
+import com.oruke.tagloom.capability.TagloomCapabilities
 import com.oruke.tagloom.platform.DocumentFileGateway
-import com.oruke.tagloom.platform.WorkspaceRecentWorkspace
 import com.oruke.tagloom.platform.WorkspaceRecoveryMessage
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
@@ -87,6 +90,7 @@ fun WorkspaceLifecycleScreen(
                 coroutineScope.launch { controller.restoreBackup(recoveryKey, pin) }
             },
         )
+
         WorkspaceUiPhase.RECOVERY_CONFIRMATION -> RecoveryKeyConfirmationPane(
             recoveryKey = requireNotNull(controller.preparedRecoveryKey),
             busy = controller.busy,
@@ -94,6 +98,7 @@ fun WorkspaceLifecycleScreen(
             onConfirm = { coroutineScope.launch { controller.confirmCreation() } },
             onCancel = controller::cancelCreation,
         )
+
         WorkspaceUiPhase.OPEN -> WorkspaceSessionShell(
             controller = controller,
             coroutineScope = coroutineScope,
@@ -118,6 +123,7 @@ fun WorkspaceLifecycleScreen(
             },
             onLock = { coroutineScope.launch { controller.lock() } },
         )
+
         WorkspaceUiPhase.READ_ONLY -> ReadOnlyRecoveryPane(
             messages = controller.recoveryMessages,
             busy = controller.busy,
@@ -125,6 +131,28 @@ fun WorkspaceLifecycleScreen(
             statusMessage = controller.statusMessage,
             onBackup = { coroutineScope.launch { controller.createBackup() } },
             onLock = { coroutineScope.launch { controller.lock() } },
+        )
+    }
+}
+
+/**
+ * 渲染解锁页与欢迎页顶部统一的品牌 Logo 与应用名称抬头。
+ */
+@Composable
+internal fun WorkspaceBrandHeader() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Image(
+            painter = painterResource(Res.drawable.app_logo),
+            contentDescription = stringResource(Res.string.workspace_app_name),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+        )
+        Text(
+            text = stringResource(Res.string.workspace_app_name),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -148,37 +176,51 @@ private fun RecoveryKeyConfirmationPane(
 ) {
     var confirmed by remember { mutableStateOf(false) }
     CenteredWorkspaceCard {
-        Text(stringResource(Res.string.workspace_recovery_save_title), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(Res.string.workspace_recovery_save_description))
+        WorkspaceBrandHeader()
+        Text(stringResource(Res.string.workspace_recovery_save_title), style = MaterialTheme.typography.titleLarge)
+        Text(
+            stringResource(Res.string.workspace_recovery_save_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             SelectionContainer {
                 Text(
                     text = recoveryKey,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Checkbox(
                 checked = confirmed,
                 onCheckedChange = { value -> confirmed = value },
                 enabled = !busy,
             )
-            Text(stringResource(Res.string.workspace_recovery_confirm_saved))
+            Text(
+                stringResource(Res.string.workspace_recovery_confirm_saved),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onConfirm, enabled = confirmed && !busy) {
-                Text(stringResource(Res.string.workspace_recovery_confirm_create))
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TagloomPrimaryButton(
+                text = stringResource(Res.string.workspace_recovery_confirm_create),
+                onClick = onConfirm,
+                enabled = confirmed && !busy,
+            )
             TextButton(onClick = onCancel, enabled = !busy) {
                 Text(stringResource(Res.string.workspace_action_cancel))
             }
         }
-        errorMessage?.let { message -> Text(message.localizedText(), color = MaterialTheme.colorScheme.error) }
+        errorMessage?.let { message ->
+            TagloomInlineBanner(text = message.localizedText(), isError = true)
+        }
     }
 }
 
@@ -188,7 +230,7 @@ private fun RecoveryKeyConfirmationPane(
 @Composable
 private fun WorkspaceLoadingPane() {
     CenteredWorkspaceCard {
-        Text(stringResource(Res.string.workspace_app_name), style = MaterialTheme.typography.headlineLarge)
+        WorkspaceBrandHeader()
         Text(
             stringResource(Res.string.workspace_loading),
             style = MaterialTheme.typography.bodyMedium,
@@ -217,43 +259,62 @@ private fun ReadOnlyRecoveryPane(
     onLock: () -> Unit,
 ) {
     CenteredWorkspaceCard {
-        Text(stringResource(Res.string.workspace_recovery_required_title), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(Res.string.workspace_recovery_required_description))
+        WorkspaceBrandHeader()
+        Text(stringResource(Res.string.workspace_recovery_required_title), style = MaterialTheme.typography.titleLarge)
+        Text(
+            stringResource(Res.string.workspace_recovery_required_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         messages.forEach { message ->
-            Text(stringResource(Res.string.workspace_recovery_message_item, message.localizedText()))
+            Text(
+                stringResource(Res.string.workspace_recovery_message_item, message.localizedText()),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onBackup, enabled = !busy) {
-                Text(stringResource(Res.string.workspace_backup_create))
-            }
-            Button(onClick = onLock, enabled = !busy) {
-                Text(stringResource(Res.string.workspace_lock))
-            }
+            TagloomSecondaryButton(
+                text = stringResource(Res.string.workspace_backup_create),
+                onClick = onBackup,
+                enabled = !busy,
+            )
+            TagloomPrimaryButton(
+                text = stringResource(Res.string.workspace_lock),
+                onClick = onLock,
+                enabled = !busy,
+            )
         }
-        statusMessage?.let { message ->
-            Text(message.localizedText(), color = MaterialTheme.colorScheme.primary)
-        }
-        errorMessage?.let { message ->
-            Text(message.localizedText(), color = MaterialTheme.colorScheme.error)
-        }
+        statusMessage?.let { message -> TagloomInlineBanner(text = message.localizedText()) }
+        errorMessage?.let { message -> TagloomInlineBanner(text = message.localizedText(), isError = true) }
     }
 }
 
 /**
- * 把工作区生命周期卡片居中并限制桌面阅读宽度。
+ * 把工作区生命周期卡片居中并限制桌面阅读宽度，采用纯中性背景与细描边卡片呈现现代极简质感。
  *
  * @param content 卡片内容。
  */
 @Composable
 internal fun CenteredWorkspaceCard(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Surface(
-            modifier = Modifier.widthIn(max = 620.dp),
-            shape = MaterialTheme.shapes.large,
-            tonalElevation = 3.dp,
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 2.dp,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 content = { content() },
             )

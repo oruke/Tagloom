@@ -11,16 +11,46 @@ import kotlinx.serialization.json.*
 /** 严格的外部传输 JSON，不默默忽略客户端的未知权限或确认字段。 */
 internal val localApiJson = Json { encodeDefaults = true; explicitNulls = false; ignoreUnknownKeys = false }
 
+/** 描述本机及受控反代/TLS 场景下的 Host 与 Origin 校验策略。 */
+data class LocalApiHostPolicy(
+    /** 除本机回环外显式信任的反向代理、Tailscale 或局域网主机白名单（支持 `host` 或 `host:port`）。 */
+    val allowedHosts: Set<String> = emptySet(),
+    /** 是否允许来自受信任主机的 HTTPS Origin 请求（用于受控反代或 TLS 局域网访问）。 */
+    val allowHttpsOrigins: Boolean = false,
+)
+
 /**
  * 限制本机 API 请求的 Host 和 Origin，防止浏览器跨源调用或 DNS 重绑定。
  * @param call 当前 HTTP 请求。
+ * @param policy 允许的扩展可信主机白名单策略（默认仅限本机回环）。
  */
-internal fun validateLocalApiOrigin(call: ApplicationCall) {
+internal fun validateLocalApiOrigin(
+    call: ApplicationCall,
+    policy: LocalApiHostPolicy = LocalApiHostPolicy(),
+) {
     val port = call.request.local.serverPort
-    val hosts = setOf("localhost:$port", "127.0.0.1:$port")
-    if (call.request.headers[HttpHeaders.Host] !in hosts) throw LocalApiException(403, "invalid_host")
-    val origin = call.request.headers[HttpHeaders.Origin]
-    if (origin != null && origin !in hosts.map { "http://$it" }) throw LocalApiException(403, "invalid_origin")
+    val loopbackHosts = setOf("localhost:$port", "127.0.0.1:$port", "[::1]:$port")
+    val normalizedExtraHosts = policy.allowedHosts.map { it.trim().lowercase() }.filter(String::isNotEmpty).toSet()
+    val hostHeader = call.request.headers[HttpHeaders.Host]?.trim().orEmpty()
+    val hostLower = hostHeader.lowercase()
+    val hostWithoutPort = hostLower.substringBefore(':')
+    val hostAllowed = hostHeader in loopbackHosts ||
+        hostLower in normalizedExtraHosts ||
+        hostWithoutPort in normalizedExtraHosts
+    if (!hostAllowed) throw LocalApiException(403, "invalid_host")
+    val origin = call.request.headers[HttpHeaders.Origin]?.trim()
+    if (origin != null) {
+        val allowedOrigins = buildSet {
+            loopbackHosts.forEach { add("http://$it") }
+            if (policy.allowHttpsOrigins || normalizedExtraHosts.isNotEmpty()) {
+                normalizedExtraHosts.forEach {
+                    add("https://$it")
+                    add("http://$it")
+                }
+            }
+        }
+        if (origin.lowercase() !in allowedOrigins) throw LocalApiException(403, "invalid_origin")
+    }
 }
 
 /** @return 当前请求 Bearer 凭据；缺失或格式无效返回稳定 401。 */

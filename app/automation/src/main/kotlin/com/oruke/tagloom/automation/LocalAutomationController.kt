@@ -31,11 +31,13 @@ class LocalAutomationController(
     private val sessionProvider: () -> AgentWorkspaceSession?,
     /** 单调毫秒源，避免系统时间回拨延长审批。 */
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** 可选持久化可撤销 Agent Token 存储；为空时仅保存在内存中。 */
+    persistentGrantStore: PersistentAgentGrantStore? = null,
 ) {
     /** 序列化授权撤销、审批和请求去重，业务会话另有唯一写入锁。 */
     private val mutex = Mutex()
     /** 当前会话的凭据摘要与最小权限。 */
-    private val access = LocalAccessRegistry(ownerToken)
+    private val access = LocalAccessRegistry(ownerToken, persistentGrantStore)
     /** 最近一次观察到的解锁会话。 */
     @Volatile
     private var sessionId: String? = null
@@ -43,6 +45,16 @@ class LocalAutomationController(
     private val calls = ConcurrentHashMap<String, LocalCallRecord>()
     /** 每个身份一分钟内的调用次数；不记录 Token 或参数。 */
     private val rate = ConcurrentHashMap<String, Pair<Long, Int>>()
+
+    /**
+     * 仅验证 Bearer 凭据是否合法且未超频（供 MCP 握手与无业务查询的 SSE/DELETE 管理端点调用）。
+     *
+     * @param token Bearer 凭据。
+     * @return 已认证的最小身份 ID。
+     */
+    suspend fun verifyAuthenticated(token: String): String = mutex.withLock {
+        authenticate(token).principal.principalId
+    }
 
     /**
      * 返回当前身份可发现的可执行工具。
@@ -55,7 +67,7 @@ class LocalAutomationController(
         val auth = authenticate(token)
         val visible = ExternalToolCatalog.visibleTools(ExternalSurfaceKind.MCP_STDIO, auth.principal, auth.includeDangerous)
             .map { ExternalToolDefinitions.definition(it.tool) }
-        LocalToolList(workspace.sessionId, auth.principal, visible)
+        LocalToolList(workspace.sessionId, auth.principal, visible, persistent = auth.persistent)
     }
 
     /**
@@ -173,18 +185,39 @@ class LocalAutomationController(
     }
 
     /**
-     * 授予一个当前工作区会话有效的独立 Agent Token。
+     * 授予一个当前工作区会话有效或持久化可撤销的独立 Agent Token。
      * @param token owner 凭据。
-     * @param input 最小 scope 与 Note 范围。
+     * @param input 最小 scope、Note 范围、受信任直写及持久化选项。
      * @param expectedSessionId 客户端绑定会话。
      * @return 一次性凭据响应。
      */
     suspend fun grant(token: String, input: LocalGrantInput, expectedSessionId: String? = null): LocalGrantResponse = mutex.withLock {
-        val workspace = current(expectedSessionId); requireOwner(authenticate(token))
+        val auth = authenticate(token)
+        requireOwner(auth)
+        if (input.persistent && sessionProvider() == null && expectedSessionId == null) {
+            return@withLock access.grant(input, "")
+        }
+        val workspace = current(expectedSessionId)
         synchronized(this) {
             if (sessionId != workspace.sessionId) throw LocalApiException(423, "workspace_locked")
             access.grant(input, workspace.sessionId)
         }
+    }
+
+    /**
+     * 列出当前所有有效临时授权与持久化授权的脱敏摘要（仅 owner 可查）。
+     *
+     * @param token owner 凭据。
+     * @param expectedSessionId 可选绑定会话。
+     * @return 不含任何 Token 明文或摘要的授权列表。
+     */
+    suspend fun grants(token: String, expectedSessionId: String? = null): List<LocalGrantSummary> = mutex.withLock {
+        val auth = authenticate(token)
+        requireOwner(auth)
+        if (expectedSessionId != null) {
+            current(expectedSessionId)
+        }
+        access.listGrants()
     }
 
     /**
@@ -194,7 +227,12 @@ class LocalAutomationController(
      * @param expectedSessionId 客户端绑定会话。
      */
     suspend fun revoke(token: String, principalId: String, expectedSessionId: String? = null): Unit = mutex.withLock {
-        current(expectedSessionId); requireOwner(authenticate(token)); access.revoke(principalId)
+        val auth = authenticate(token)
+        requireOwner(auth)
+        if (expectedSessionId != null || sessionProvider() != null) {
+            current(expectedSessionId)
+        }
+        access.revoke(principalId)
         val revoked = calls.values.filter { it.prepared.principal.principalId == principalId }
         // 阶段 1：先失效凭据和协议缓存，审计失败也不能恢复被撤销的访问范围。
         calls.entries.removeIf { it.value.prepared.principal.principalId == principalId }
@@ -211,18 +249,18 @@ class LocalAutomationController(
         failure?.let { throw it }
     }
 
-    /** 清除所有授权与明文请求缓存，供宿主退出时调用。 */
-    suspend fun close() = mutex.withLock { access.clear(); calls.clear(); rate.clear(); sessionId = null }
+    /** 清除所有内存态授权与明文请求缓存，供宿主退出时调用（保留磁盘持久化登记）。 */
+    suspend fun close() = mutex.withLock { access.clearAllInMemory(); calls.clear(); rate.clear(); sessionId = null }
 
     /**
-     * 同步会话身份并销毁上一会话所有外部授权与明文缓存。
+     * 同步会话身份并销毁上一会话所有临时外部授权与明文缓存；持久化授权在重新解锁后自动恢复。
      * @param expectedSessionId 可选绑定身份，在同一互斥锁中拒绝会话切换竞态。
      * @return 当前已解锁会话，锁定时返回 423。
      */
     private suspend fun current(expectedSessionId: String?): AgentWorkspaceSession {
         val workspace = sessionProvider()
         if (sessionId != workspace?.sessionId) {
-            synchronized(this) { access.clear(); calls.clear(); rate.clear(); sessionId = workspace?.sessionId }
+            synchronized(this) { access.clearEphemeral(); calls.clear(); rate.clear(); sessionId = workspace?.sessionId }
             workspace?.onClosed { invalidateSession(workspace.sessionId) }
         }
         if (workspace == null) throw LocalApiException(423, "workspace_locked")
@@ -236,12 +274,12 @@ class LocalAutomationController(
     }
 
     /**
-     * 不等待 API 互斥锁即销毁旧会话授权与明文引用，避免反向锁序。
+     * 不等待 API 互斥锁即销毁旧会话临时授权与明文引用，避免反向锁序。
      * @param closedSession 已关闭会话的随机身份。
      */
     @Synchronized
     private fun invalidateSession(closedSession: String) {
-        if (sessionId == closedSession) { sessionId = null; access.clear(); calls.clear(); rate.clear() }
+        if (sessionId == closedSession) { sessionId = null; access.clearEphemeral(); calls.clear(); rate.clear() }
     }
 
     /**

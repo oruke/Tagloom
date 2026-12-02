@@ -14,10 +14,14 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 
 /**
- * 安装受控本机 API；HTTP 路由仅转换协议，业务和权限由统一控制器执行。
+ * 安装受控本机 API 与 Streamable HTTP MCP（`/mcp`）；HTTP 路由仅转换协议，业务和权限由统一控制器执行。
  * @param controller 当前宿主外部会话控制器。
+ * @param hostPolicyProvider 动态提供受信任 Host/Origin 策略的函数（默认仅限本机回环，可运行期热更新）。
  */
-fun Application.localAutomationApi(controller: LocalAutomationController) {
+fun Application.localAutomationApi(
+    controller: LocalAutomationController,
+    hostPolicyProvider: () -> LocalApiHostPolicy = { LocalApiHostPolicy() },
+) {
     install(ContentNegotiation) { json(localApiJson) }
     install(StatusPages) {
         exception<Throwable> { call, error ->
@@ -30,11 +34,13 @@ fun Application.localAutomationApi(controller: LocalAutomationController) {
         }
     }
     intercept(ApplicationCallPipeline.Call) {
-        validateLocalApiOrigin(call)
+        validateLocalApiOrigin(call, hostPolicyProvider())
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         call.response.headers.append("X-Content-Type-Options", "nosniff")
     }
+    val streamableMcp = StreamableHttpMcpHandler(controller)
     routing {
+        streamableMcp.install(this)
         route("/v1") {
             get("/tools") { call.respond(controller.tools(call.localBearer(), call.localSessionId())) }
             get("/openapi") {
@@ -58,6 +64,9 @@ fun Application.localAutomationApi(controller: LocalAutomationController) {
                 val input = call.receiveLocalJson(LocalApprovalInput.serializer())
                 call.respond(withTimeout(30_000) { controller.approve(token, call.localId("callId"), input, call.localSessionId()) })
             }
+            get("/grants") {
+                call.respond(controller.grants(call.localBearer(), call.localSessionId()))
+            }
             post("/grants") {
                 val token = call.localBearer()
                 val input = call.receiveLocalJson(LocalGrantInput.serializer())
@@ -65,6 +74,22 @@ fun Application.localAutomationApi(controller: LocalAutomationController) {
             }
             delete("/grants/{principalId}") {
                 controller.revoke(call.localBearer(), call.localId("principalId"), call.localSessionId()); call.respond(HttpStatusCode.NoContent)
+            }
+            post("/memories/bootstrap") {
+                val token = call.localBearer()
+                call.respondCall(controller, token, LocalCallInput("memory_bootstrap", call.receiveLocalJson(JsonObject.serializer())))
+            }
+            post("/memories/recall") {
+                val token = call.localBearer()
+                call.respondCall(controller, token, LocalCallInput("memory_recall", call.receiveLocalJson(JsonObject.serializer())))
+            }
+            post("/memories/remember") {
+                val token = call.localBearer()
+                call.respondCall(controller, token, LocalCallInput("memory_remember", call.receiveLocalJson(JsonObject.serializer())))
+            }
+            post("/memories/forget") {
+                val token = call.localBearer()
+                call.respondCall(controller, token, LocalCallInput("memory_forget", call.receiveLocalJson(JsonObject.serializer())))
             }
             get("/notes") { call.respondCall(controller, call.localBearer(), LocalCallInput("list_notes", call.paginationArgs())) }
             post("/notes") {

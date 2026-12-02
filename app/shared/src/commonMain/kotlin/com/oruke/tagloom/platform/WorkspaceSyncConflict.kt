@@ -2,8 +2,10 @@ package com.oruke.tagloom.platform
 
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.ObjectRevision
+import kotlinx.serialization.Serializable
 
 /** 当前解锁会话可查看的同步双版本，来源为工作区加密历史，不进入日志或本机设置。 */
+@Serializable
 data class WorkspaceSyncConflict(
     /** 冲突历史的不透明稳定身份。 */
     val id: String,
@@ -34,6 +36,7 @@ data class WorkspaceSyncConflict(
 )
 
 /** 在解锁会话内展示一个可独立选择的冲突字段，不向 UI 暴露协议路径或 JSON。 */
+@Serializable
 data class WorkspaceSyncConflictField(
     /** 仅供确认请求定位字段的稳定身份，不作为界面文案。 */
     val id: String,
@@ -62,6 +65,7 @@ data class WorkspaceSyncConflictField(
 )
 
 /** 提供 Block 的类型、可读位置和格式差异，避免历史选择仅显示相同正文。 */
+@Serializable
 data class WorkspaceSyncConflictBlock(
     /** 由 UI 统一映射为本地化名称的 Block 类型。 */
     val type: String,

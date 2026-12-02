@@ -20,12 +20,16 @@ class DesktopAgentWorkspaceService(
     /** 预览时冻结的完整笔记计划，执行后立即删除。 */
     private val plans = mutableMapOf<String, DesktopAgentNoteMutation>()
 
+    /** 预览时冻结的高层记忆写入/软失效计划，执行后立即删除。 */
+    private val memoryPlans = mutableMapOf<String, DesktopAgentMemoryMutationPlan>()
+
     /** 记录待执行请求是否由本机 owner token 直接发起。 */
     private val ownerFlags = mutableMapOf<String, Boolean>()
 
     init {
         session.onExternalClosed {
             plans.clear()
+            memoryPlans.clear()
             ownerFlags.clear()
         }
     }
@@ -79,6 +83,7 @@ class DesktopAgentWorkspaceService(
                 coordinator(prepared.principal, isOwnerDirectCall).execute(prepared, confirmation, session.timestampProvider())
             } finally {
                 plans.remove(prepared.request.requestId)
+                memoryPlans.remove(prepared.request.requestId)
                 ownerFlags.remove(prepared.request.requestId)
             }
         }
@@ -93,7 +98,7 @@ class DesktopAgentWorkspaceService(
         principal: AgentPrincipal,
         isOwnerDirectCall: Boolean,
     ): AgentToolCoordinator = AgentToolCoordinator(
-        executionPort = DesktopAgentExecutionPort(session, principal, plans, onMutation, isOwnerDirectCall),
+        executionPort = DesktopAgentExecutionPort(session, principal, plans, memoryPlans, onMutation, isOwnerDirectCall),
         auditPort = AgentAuditPort { event -> appendAgentAuditLocked(session, event) },
         targetPolicyEvaluator = { targetId ->
             if (com.oruke.tagloom.core.model.SystemDatabaseDefinitions.isProtectedSystemPage(targetId)) {
@@ -141,6 +146,8 @@ internal class DesktopAgentExecutionPort(
     private val principal: AgentPrincipal,
     /** 已预览且仅存在内存的写入计划。 */
     private val plans: MutableMap<String, DesktopAgentNoteMutation>,
+    /** 已预览且仅存在内存的高层记忆写入计划。 */
+    private val memoryPlans: MutableMap<String, DesktopAgentMemoryMutationPlan>,
     /** 完成变更后的桌面通知。 */
     private val onMutation: () -> Unit,
     /** 当前调用是否直接持有本机 owner token。 */
@@ -153,9 +160,15 @@ internal class DesktopAgentExecutionPort(
      */
     override suspend fun preview(request: AgentToolRequest): AgentToolPreview {
         val definition = ExternalToolDefinitions.definition(request.tool)
-        val mutation = DesktopAgentMutationService(session, principal, isOwnerDirectCall)
         val details = when {
+            request.tool == AgentToolName.MEMORY_REMEMBER || request.tool == AgentToolName.MEMORY_FORGET -> {
+                val memoryWriter = DesktopMemoryWriteService(session, principal, isOwnerDirectCall)
+                val plan = memoryWriter.plan(request)
+                memoryPlans[request.requestId] = plan
+                memoryWriter.previewJson(plan)
+            }
             !definition.readOnly -> {
+                val mutation = DesktopAgentMutationService(session, principal, isOwnerDirectCall)
                 val plan = mutation.plan(request)
                 plans[request.requestId] = plan
                 buildJsonObject {
@@ -165,7 +178,8 @@ internal class DesktopAgentExecutionPort(
                     put("deleted", plan.deleted)
                 }
             }
-            request.tool == AgentToolName.EXPORT_NOTE -> mutation.export(request)
+            request.tool == AgentToolName.EXPORT_NOTE ->
+                DesktopAgentMutationService(session, principal, isOwnerDirectCall).export(request)
             else -> null
         }
         return AgentToolPreview(definition.name, request.itemCount, definition.destructive, details)
@@ -179,7 +193,10 @@ internal class DesktopAgentExecutionPort(
      */
     override suspend fun execute(request: AgentToolRequest, successAuditEvent: AgentAuditEvent): AgentToolResult {
         val definition = ExternalToolDefinitions.definition(request.tool)
-        val payload: JsonElement = if (!definition.readOnly) {
+        val payload: JsonElement = if (request.tool == AgentToolName.MEMORY_REMEMBER || request.tool == AgentToolName.MEMORY_FORGET) {
+            val plan = memoryPlans[request.requestId] ?: throw ExternalCallException("preview_required")
+            DesktopMemoryWriteService(session, principal, isOwnerDirectCall).execute(plan, successAuditEvent)
+        } else if (!definition.readOnly) {
             val plan = plans[request.requestId] ?: throw ExternalCallException("preview_required")
             if (plan.expectedRevision != null) {
                 DesktopAgentReadService(session, principal, isOwnerDirectCall).note(plan.noteId)

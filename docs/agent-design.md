@@ -1,6 +1,6 @@
 # Tagloom Agent Harness：功能、UI 与交互设计
 
-状态：四阶段全部已编码落地并完成单元、双端盲同步与多视口 Compose UI 验收。仓库现已完整接入三协议流式模型适配器（OpenAI Chat Completions / OpenAI Responses / Anthropic Messages）、内置自有 `AgentHarness` 执行器、单左栏双形态界面（全屏对话主舞台 + 右侧伴随分栏/移动端底部抽屉）、系统默认笔记「全部笔记」投影页、`AiAccessPolicy` 三态门禁、`WORKSPACE_CONFIG` 与 `AGENT_THREAD` 双层加密快照与三方合并、`patch_note_blocks` / `update_note_metadata` 双方位共享原位 Diff 审阅以及 `StatsPills` 累计账单、`14.dp` `ContextMeter` 环形表与模型窗口 `80%` 两阶段无损压缩。
+状态：四阶段全部已编码落地并完成单元、双端盲同步与多视口 Compose UI 验收。仓库现已完整接入四协议流式模型适配器（OpenAI Chat Completions / OpenAI Responses / Google Gemini Native `v1beta` / Anthropic Messages）、12 家内置主流服务商与自定义兼容端点、内置自有 `AgentHarness` 执行器（含 Gemini 2.5/3 `thoughtSignature` 多轮透传）、现代精致极简设置中心与 Cherry Studio 式 AI 配置页、单左栏双形态界面（全屏对话主舞台 + 右侧伴随分栏/移动端底部抽屉）、系统默认笔记「全部笔记」投影页、`AiAccessPolicy` 三态门禁、`WORKSPACE_CONFIG` 与 `AGENT_THREAD` 双层加密快照与三方合并、`patch_note_blocks` / `update_note_metadata` 双方位共享原位 Diff 审阅以及 `StatsPills` 累计账单、`14.dp` `ContextMeter` 环形表与模型窗口 `80%` 两阶段无损压缩。
 
 ## 1. 产品目标与核心决策
 
@@ -12,9 +12,10 @@ Tagloom 内置**唯一一套自有 Agent Harness**，统一承载流式模型推
 2. **主舞台锚定双方位共享 Diff 审阅（全屏会话放右边，笔记伴随放左边）**：在全屏对话视图中，对话流固定在左侧主舞台，点击提案卡 **`[在右侧对照审阅 Diff]`** 从右侧滑出共享 Diff 审阅面板（支持 `[↗ 在笔记页打开]` 一键穿透）；在笔记编辑页中，笔记正文与原位逐块 Diff 固定在左侧主舞台，右侧展示 Agent 伴随面板。两处 100% 共用同一套逐块/逐属性 Diff 渲染器、逐项采纳/跳过状态机与 `expectedRevision` 原子提交流程。
 3. **取消逐批远程外发弹窗，改用笔记与类型级 `AiAccessPolicy`**：用户配置模型并发起对话即代表授权读取允许范围内的笔记，不再在每次检索或读取时弹窗打断；敏感内容通过系统级三态策略（`ALLOW` / `REFERENCE_ONLY` / `LOCKED`）及笔记类型多父祖先链最严格收敛统一拦截，内置 Harness 与外部 API / CLI / MCP 共用确定性门禁。
 4. **取消「问答 / 编辑」模式切换，升级块级与元数据细粒度工具**：所有写入、块替换与属性变更均先生成冻结提案卡，无需提问前切换模式；新增按稳定 `BlockId` 局部增删改的 `patch_note_blocks` 与遵循单自定义笔记类型约束的 `update_note_metadata`，完整保留未改动段落的稳定 `BlockId`、`BaseTable`、`Tabs` 与双向链接。
-5. **无边框轻量化会话框、纯图标功能/消息动作按钮、模型与思考合一**：会话页头辅助动作采用无边框文本按钮；作曲框左下功能键（`@` 引用、`🌐` 全库检索开关）与回答消息底部动作栏（复制 Markdown、追加到当前笔记、存为新笔记）均采用**无文本纯图标按钮**（配悬浮提示与无障碍标签）；模型切换与深度思考档位合并为右下单一无边框文本按钮（如 `DeepSeek V3.2 · 思考:中 ▾`）及统一选择浮层。
-6. **对标 DeepSeek Harness 的 Token 账单、上下文环形表与模型窗口 80% 自动压缩**：取代静态字符上限展示，作曲框下方状态栏左侧展示**会话累计 Token 用量与前缀缓存命中率**，右侧通过 **`14.dp` 环形进度环**展示当前活跃上下文占所选模型 `contextWindowTokens` 的百分比与三色分段明细；模型目录支持为每个模型配置上下文窗口（`16K ~ 1M`），达到模型窗口 **80%** 时自动将早期轮次与长工具结果折叠为可展开的摘要节点，同时逐字保留近期 **16%** 对话、活跃 `@` 引用与未决修改提案。
-7. **会话历史与连接配置分层加密同步**：落地 `AGENT_THREAD` 与 `WORKSPACE_CONFIG` 加密对象快照，接入主密钥轮换与细粒度三方合并；同时保留不落盘的「无痕会话」。Provider 连接骨架与模型列表（含 `contextWindowTokens`）默认随 `WORKSPACE_CONFIG` 同步；API Key 默认保存在各设备系统安全存储或桌面环境变量引用中，另提供显式勾选将其纳入 `WORKSPACE_CONFIG` 双层加密信封跨端同步的选项。
+5. **无边框轻量化会话框、语义正名三图标与 GFM 流式渲染**：会话页头辅助动作采用无边框文本按钮；作曲框左下采用三枚带悬停说明的纯图标按钮——`@` 精准引用挂载、书库图标切换「全库笔记 / 仅引用」、地球 `🌐` 正式归还「联网搜索」（默认关闭，防隐私外泄）；回答消息采用完整 GFM 流式容错 Markdown 渲染（标题、列表、引用、表格、复用 `CodeSyntaxHighlighter` 的语言栏+一键复制代码块、正文划词复制），同时无缝兼容 `[1]` 笔记核验角标与独立网页外链胶囊（`domain ↗`）；模型切换与深度思考档位合并为右下单一无边框文本按钮。
+6. **默认启用模型通用知识（笔记优先并区分来源）+ 统一防 SSRF 联网工具 + 实时执行时间线**：默认开启「结合模型通用知识」（偏好保留「严格仅限笔记」模式），优先查笔记并标 `[1]`，未覆盖部分允许模型通用知识补充并明确区分来源；开启 `🌐` 后开放跨全厂商/中转站 100% 通用的 `web_search`（默认内置免 Key，可选配 Tavily / Brave / SearXNG，Key 仅存系统凭据库）与防 SSRF `fetch_webpage` 工具，提示词严禁将私密笔记原文拼入搜索词。发送消息瞬间用户气泡乐观上屏并通过主线程 `CONFLATED` 通道真流式刷新，执行中自动展开思考流与逐步工具时间线（含进行中状态与耗时），完成后自动折叠为精炼摘要条。
+7. **对标 DeepSeek Harness 的 Token 账单、上下文环形表与模型窗口 80% 自动压缩**：取代静态字符上限展示，作曲框下方状态栏左侧展示**会话累计 Token 用量与前缀缓存命中率**，右侧通过 **`14.dp` 环形进度环**展示当前活跃上下文占所选模型 `contextWindowTokens` 的百分比与三色分段明细；模型目录支持为每个模型配置上下文窗口（`16K ~ 1M`），达到模型窗口 **80%** 时自动将早期轮次与长工具结果折叠为可展开的摘要节点，同时逐字保留近期 **16%** 对话、活跃 `@` 引用与未决修改提案。
+8. **会话历史与连接配置分层加密同步**：落地 `AGENT_THREAD` 与 `WORKSPACE_CONFIG` 加密对象快照，接入主密钥轮换与细粒度三方合并；同时保留不落盘的「无痕会话」。Provider 连接骨架与模型列表（含 `contextWindowTokens`）默认随 `WORKSPACE_CONFIG` 同步；API Key 默认保存在各设备系统安全存储或桌面环境变量引用中，另提供显式勾选将其纳入 `WORKSPACE_CONFIG` 双层加密信封跨端同步的选项。
 
 | 能力域 | 当前代码已核对事实 | 本设计目标增量 |
 | --- | --- | --- |
@@ -243,12 +244,16 @@ flowchart TD
 
 ## 6. Provider 配置、模型级上下文窗口与分层同步
 
-在 `WorkspaceSettingsScreen` 新增「Agent 与模型」分区入口，延续纵向二级设置页风格，分为 **API 连接**、**模型与上下文**、**自动压缩与偏好** 三块。
+在设置中心（桌面端居中双栏模态弹窗 / 移动端全屏二级页）提供「AI 与模型」分区，采用 Cherry Studio / Cursor 式交互结构，分为 **服务商与模型**（左栏服务商列表 + 右栏连接配置与该服务商模型列表）与 **Agent 偏好**（默认模型、检索范围、80% 自动压缩与护栏）两个子标签。
 
-### 6.1 API 连接与快捷预设
+### 6.1 API 连接、四协议适配器与内置服务商目录
 
-- **快速预设模板**：新建连接顶部提供一键填表预设：**`OpenAI`**、**`OpenAI 兼容端点（DeepSeek / OpenRouter / 自建 vLLM）`**、**`Ollama（本机免密）`**、**`LM Studio（本机）`**；底层严格绑定具体协议适配器（首版实现 `OpenAI Responses` 与 `OpenAI Chat Completions`，后续独立验收后再开放原生 `Anthropic Messages` 等适配器，不靠猜测路径后缀拼接协议）。
-- **本机与远程连接校验**：「测试连接」验证地址可达性与认证；「拉取 `/models`」自动导入候选模型，不支持时允许手动输入原始 `modelId`；提供独立的无笔记「工具调用实测」按钮，真实发起一次最小函数调用闭环以标记工具能力。
+- **四套原生协议适配器**：底层严格按显式 `AiProtocolKind` 分发，不靠路径后缀猜测协议：
+  - `GEMINI_NATIVE`：Google Gemini `v1beta`（`streamGenerateContent?alt=sse` + `x-goog-api-key` 请求头，支持自定义代理 Base URL、多轮 `functionCall`/`functionResponse` 与 Gemini 2.5/3 `thoughtSignature` 无损透传、`thinkingBudget`/`thinkingLevel` 深度思考参数、`usageMetadata` 缓存命中统计及 `/models` 自动读取 `inputTokenLimit`）。
+  - `ANTHROPIC_MESSAGES`：Anthropic `/messages`（`x-api-key` + `anthropic-version: 2023-06-01`，支持 `thinking_delta`、`tool_use`/`tool_result`、`cache_read_input_tokens` 及 `/models`）。
+  - `OPENAI_RESPONSES` 与 `OPENAI_CHAT_COMPLETIONS`：覆盖 OpenAI 官方及全部 OpenAI 兼容服务商与中转代理。
+- **12 家内置服务商与无限自定义端点**：内置 **Google Gemini**、**OpenAI**、**Anthropic**、**DeepSeek**、**OpenRouter**、**阿里云百炼（Qwen）**、**智谱 GLM**、**月之暗面（Kimi）**、**硅基流动（SiliconFlow）**、**xAI Grok**、**Ollama（本地）**、**LM Studio（本地）** 预设与推荐模型列表，并支持 `+ 添加自定义` 接入任意 OpenAI 兼容或四协议自建代理，Base URL 可自由覆盖并一键重置为官方默认值。
+- **本机与远程连接校验**：「测试连接」验证地址可达性与认证；「获取模型」弹出可搜索多选弹窗批量导入或回填窗口大小，不支持时允许手动输入原始 `modelId`；单模型配置弹窗内提供独立的无笔记「工具调用实测」按钮，真实发起一次最小函数调用闭环以标记工具能力。
 
 ### 6.2 配置与 API Key 的分层同步规则
 

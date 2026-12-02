@@ -15,11 +15,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,20 +68,24 @@ import tagloom.app.shared.generated.resources.agent_composer_scope_chat_only
 import tagloom.app.shared.generated.resources.agent_composer_scope_cited
 import tagloom.app.shared.generated.resources.agent_composer_send
 import tagloom.app.shared.generated.resources.agent_composer_stop
+import tagloom.app.shared.generated.resources.agent_composer_web_search_chat_only
+import tagloom.app.shared.generated.resources.agent_composer_web_search_off
+import tagloom.app.shared.generated.resources.agent_composer_web_search_on
 import tagloom.app.shared.generated.resources.ic_at
 import tagloom.app.shared.generated.resources.ic_close
 import tagloom.app.shared.generated.resources.ic_globe
+import tagloom.app.shared.generated.resources.ic_library
 import tagloom.app.shared.generated.resources.ic_send
 import tagloom.app.shared.generated.resources.ic_stop
 
 /**
  * 渲染全屏 Agent 工作台与右侧伴随栏共享的无边框轻盈作曲框（Composer）。
  *
- * 严格遵循纯图标零文本功能按钮与合一「模型 · 思考 ▾」无框文本按钮规范：
- * - 左侧：`@` 多类型挂载纯图标按钮 + `🌐` 检索范围纯图标切换按钮（`CHAT_ONLY` 模型自动禁用）；
+ * 严格遵循语义正名的三枚纯图标功能键与合一「模型 · 思考 ▾」无框文本按钮规范：
+ * - 左侧：`@` 精准挂载引用 + 书库图标切换「全库笔记 / 仅引用」+ `🌐` 地球图标切换「联网搜索」（均带悬停提示）；
  * - 右侧：`AgentModelThinkingSelector` 文本按钮 + 发送圆钮 / 流式生成期间切换为红色方块停止按钮。
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentComposerBar(
     controller: WorkspaceAgentHarnessController,
@@ -198,16 +208,22 @@ internal fun AgentComposerBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box {
-                    IconButton(
-                        onClick = { pickerOpen = true },
-                        modifier = Modifier.size(32.dp).testTag("agent-composer-attach-button"),
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                        tooltip = { PlainTooltip { Text(stringResource(Res.string.agent_composer_attach_context)) } },
+                        state = rememberTooltipState(),
                     ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.ic_at),
-                            contentDescription = stringResource(Res.string.agent_composer_attach_context),
-                            modifier = Modifier.size(17.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        IconButton(
+                            onClick = { pickerOpen = true },
+                            modifier = Modifier.size(32.dp).testTag("agent-composer-attach-button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_at),
+                                contentDescription = stringResource(Res.string.agent_composer_attach_context),
+                                modifier = Modifier.size(17.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     AgentContextPickerDropdown(
                         expanded = pickerOpen,
@@ -229,33 +245,77 @@ internal fun AgentComposerBar(
                     )
                 }
 
+                // 书库图标：清晰承担「工作区全库笔记检索 / 仅引用上下文」切换
                 val scopeDesc = when {
                     isChatOnly -> stringResource(Res.string.agent_composer_scope_chat_only)
                     effectiveScope == AiRetrievalScope.ALL_NOTES -> stringResource(Res.string.agent_composer_scope_all)
                     else -> stringResource(Res.string.agent_composer_scope_cited)
                 }
                 val allNotesActive = !isChatOnly && effectiveScope == AiRetrievalScope.ALL_NOTES
-                Surface(
-                    modifier = Modifier.size(32.dp),
-                    color = if (allNotesActive) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = CircleShape,
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(scopeDesc) } },
+                    state = rememberTooltipState(),
                 ) {
-                    IconButton(
-                        onClick = { scope.launch { controller.toggleRetrievalScope() } },
-                        enabled = !isChatOnly,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .alpha(if (isChatOnly) 0.38f else 1f)
-                            .testTag("agent-composer-scope-button"),
+                    Surface(
+                        modifier = Modifier.size(32.dp),
+                        color = if (allNotesActive) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = CircleShape,
                     ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.ic_globe),
-                            contentDescription = scopeDesc,
-                            modifier = Modifier.size(17.dp),
-                            tint = if (allNotesActive) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        IconButton(
+                            onClick = { scope.launch { controller.toggleRetrievalScope() } },
+                            enabled = !isChatOnly,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .alpha(if (isChatOnly) 0.38f else 1f)
+                                .testTag("agent-composer-scope-button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_library),
+                                contentDescription = scopeDesc,
+                                modifier = Modifier.size(17.dp),
+                                tint = if (allNotesActive) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // 地球图标 🌐：正式归还给「联网搜索」开关（会话级默认关闭，保护加密隐私）
+                val webSearchActive = !isChatOnly && controller.webSearchEnabled
+                val webSearchDesc = when {
+                    isChatOnly -> stringResource(Res.string.agent_composer_web_search_chat_only)
+                    webSearchActive -> stringResource(Res.string.agent_composer_web_search_on)
+                    else -> stringResource(Res.string.agent_composer_web_search_off)
+                }
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(webSearchDesc) } },
+                    state = rememberTooltipState(),
+                ) {
+                    Surface(
+                        modifier = Modifier.size(32.dp),
+                        color = if (webSearchActive) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = CircleShape,
+                    ) {
+                        IconButton(
+                            onClick = { controller.toggleWebSearch() },
+                            enabled = !isChatOnly,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .alpha(if (isChatOnly) 0.38f else 1f)
+                                .testTag("agent-composer-web-search-button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_globe),
+                                contentDescription = webSearchDesc,
+                                modifier = Modifier.size(17.dp),
+                                tint = if (webSearchActive) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 

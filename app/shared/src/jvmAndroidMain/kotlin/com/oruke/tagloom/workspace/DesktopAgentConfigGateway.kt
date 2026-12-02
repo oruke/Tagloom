@@ -355,6 +355,28 @@ internal class DesktopAgentConfigGateway(
     }
 
     /**
+     * 在本机系统凭据库中保存或清除联网搜索服务 API Key（绝不写入工作区快照或明文配置）。
+     *
+     * @param newApiKeyInput 新输入的 API Key 文本。
+     * @param clearSaved 是否清除已保存密钥。
+     * @return 最新脱敏配置快照。
+     */
+    override suspend fun saveWebSearchApiKey(
+        newApiKeyInput: String,
+        clearSaved: Boolean,
+    ): WorkspaceAgentConfigSnapshot = withContext(Dispatchers.IO) {
+        val session = activeSession()
+        val trimmed = newApiKeyInput.trim()
+        if (clearSaved || trimmed.isEmpty()) {
+            apiKeyStore.deleteLocalApiKey(session.workspaceId, WEB_SEARCH_API_KEY_SLOT)
+        } else {
+            apiKeyStore.saveLocalApiKey(session.workspaceId, WEB_SEARCH_API_KEY_SLOT, trimmed)
+        }
+        val current = session.loadWorkspaceConfig()?.payload ?: WorkspaceConfig()
+        toSanitizedSnapshot(session, current)
+    }
+
+    /**
      * 在工作区锁定时立即取消所有在途模型连通性/流式请求。
      */
     fun cancelActiveOperations() {
@@ -391,6 +413,12 @@ internal class DesktopAgentConfigGateway(
             credentialStatuses = statuses,
             supportsEnvironmentVariables = apiKeyStore.envSupported,
             readOnly = session.readOnly,
+            hasWebSearchApiKey = !apiKeyStore.loadLocalApiKeyOrNull(session.workspaceId, WEB_SEARCH_API_KEY_SLOT).isNullOrBlank(),
         )
+    }
+
+    companion object {
+        /** 联网搜索引擎（Tavily / Brave / SearXNG）在本机安全凭据库中的固定隔离槽位标识。 */
+        const val WEB_SEARCH_API_KEY_SLOT: String = "__tagloom_web_search__"
     }
 }

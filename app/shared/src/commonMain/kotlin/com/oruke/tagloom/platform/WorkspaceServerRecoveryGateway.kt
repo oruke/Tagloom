@@ -12,6 +12,7 @@ enum class WorkspaceStorageMode {
 }
 
 /** 客户端可展示的远端恢复状态，不携带设备 Token、恢复凭据或本机路径。 */
+@Serializable
 data class WorkspaceServerRecoveryStatus(
     /** 用户配置的 HTTPS 服务器地址。 */
     val serverUrl: String,

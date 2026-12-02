@@ -10,10 +10,12 @@ import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.ViewDefinition
 import com.oruke.tagloom.core.transaction.TransactionRecoveryAction
 import com.oruke.tagloom.core.workspace.ManifestObjectKind
+import kotlinx.serialization.Serializable
 
 /**
  * 表示共享 UI 可加载或保存的一篇工作区 Note。
  */
+@Serializable
 data class WorkspaceNote(
     /** 稳定 Note 对象 ID。 */
     val id: ObjectId,
@@ -33,10 +35,12 @@ data class WorkspaceNote(
  * 共享 UI 根据当前 Locale 渲染文本，平台层只传递事务、对象类别和失败原因等稳定语义，
  * 从而避免中文或英文文案被固化到桌面文件系统实现中。
  */
+@Serializable
 sealed interface WorkspaceRecoveryMessage {
     /**
      * 描述启动时处理的一条 prepared 事务。
      */
+    @Serializable
     data class RecoveredTransaction(
         /** 仅用于用户核对的事务 ID 前缀，不暴露完整恢复记录。 */
         val transactionIdPrefix: String,
@@ -47,6 +51,7 @@ sealed interface WorkspaceRecoveryMessage {
     /**
      * 描述已从读取与索引中逻辑隔离的权威对象。
      */
+    @Serializable
     data class IsolatedObject(
         /** 被隔离对象在 manifest 中的协议类别。 */
         val kind: ManifestObjectKind,
@@ -60,6 +65,7 @@ sealed interface WorkspaceRecoveryMessage {
 /**
  * 区分共享恢复界面可本地化展示的对象完整性失败。
  */
+@Serializable
 enum class WorkspaceIntegrityFailure {
     /** manifest 引用的密文文件不存在或不是普通文件。 */
     MISSING_FILE,
@@ -74,6 +80,7 @@ enum class WorkspaceIntegrityFailure {
 /**
  * 返回工作区打开后的活动 Note 与恢复状态。
  */
+@Serializable
 data class WorkspaceOpenResult(
     /** 当前全部未删除 Note。 */
     val notes: List<WorkspaceNote>,
@@ -96,6 +103,7 @@ data class WorkspaceOpenResult(
 /**
  * 表示共享 UI 可运行的一个已确认保存查询。
  */
+@Serializable
 data class WorkspaceSavedQuery(
     /** 稳定保存查询对象 ID。 */
     val id: ObjectId,
@@ -106,6 +114,7 @@ data class WorkspaceSavedQuery(
 /**
  * 表示共享 UI 可使用的一个已确认标签定义。
  */
+@Serializable
 data class WorkspaceTagDefinition(
     /** 标签定义完整 payload。 */
     val definition: TagDefinition,
@@ -114,24 +123,28 @@ data class WorkspaceTagDefinition(
 /**
  * 表示共享 UI 可使用的一个已确认属性定义。
  */
+@Serializable
 data class WorkspacePropertyDefinition(
     /** 属性定义完整 payload。 */
     val definition: PropertyDefinition,
 )
 
 /** 表示共享 UI 可使用的已确认 DatabaseDefinition。 */
+@Serializable
 data class WorkspaceDatabaseDefinition(
     /** Database 权威完整定义。 */
     val definition: DatabaseDefinition,
 )
 
 /** 表示共享 UI 可使用的已确认 ViewDefinition。 */
+@Serializable
 data class WorkspaceViewDefinition(
     /** View 权威完整定义。 */
     val definition: ViewDefinition,
 )
 
 /** 表示 Database 与首个 View 的原子创建结果。 */
+@Serializable
 data class WorkspaceDatabaseCatalog(
     /** 新确认 Database。 */
     val database: WorkspaceDatabaseDefinition,
@@ -142,6 +155,7 @@ data class WorkspaceDatabaseCatalog(
 /**
  * 返回两阶段创建中只展示一次的 Recovery Key。
  */
+@Serializable
 data class WorkspacePreparedCreation(
     /** 带版本和校验码的 Recovery Key 文本。 */
     val recoveryKeyText: String,
@@ -153,6 +167,7 @@ data class WorkspacePreparedCreation(
  * 该模型故意不携带绝对路径、Recovery Key、PIN 或工作区主密钥，避免共享 UI 把本机访问
  * 配置当成工作区权威数据。
  */
+@Serializable
 data class WorkspaceRecentWorkspace(
     /** 用户可见的工作区目录名称。 */
     val displayName: String,
@@ -163,6 +178,7 @@ data class WorkspaceRecentWorkspace(
 /**
  * 返回主密钥轮换后的新会话与一次性 Recovery Key。
  */
+@Serializable
 data class WorkspaceMasterKeyRotationResult(
     /** 使用新主密钥重新打开的工作区。 */
     val openResult: WorkspaceOpenResult,
@@ -173,6 +189,7 @@ data class WorkspaceMasterKeyRotationResult(
 /**
  * 描述一条加密派生索引命中。
  */
+@Serializable
 data class WorkspaceSearchHit(
     /** 命中 Note ID。 */
     val noteId: ObjectId,
@@ -207,6 +224,9 @@ interface WorkspaceGateway {
 
     /** 当前平台接入的双形态 Agent 会话管理与流式推理网关；未提供实现的平台不展示入口。 */
     val agentHarness: WorkspaceAgentHarnessGateway? get() = null
+
+    /** 当前桌面平台接入的常驻 `tagloom-daemon` 与外部 Agent 凭据管理网关；移动端为空。 */
+    val daemonManagement: WorkspaceDaemonManagementGateway? get() = null
 
     /**
      * 为共享编辑器生成 URL-safe 随机 ID。

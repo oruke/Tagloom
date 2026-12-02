@@ -20,6 +20,7 @@ object WorkspaceConfigValidator {
         "authorization",
         "proxy-authorization",
         "x-api-key",
+        "x-goog-api-key",
         "api-key",
         "cookie",
         "set-cookie",
@@ -50,7 +51,7 @@ object WorkspaceConfigValidator {
             validateModel(model, seenConnectionIds, seenModelIds, violations)
         }
 
-        validatePreferences(config.preferences, violations)
+        validatePreferences(config.preferences, seenConnectionIds, violations)
         return violations
     }
 
@@ -167,13 +168,15 @@ object WorkspaceConfigValidator {
     }
 
     /**
-     * 验证运行偏好与 `80% / 16%` 自动上下文压缩区间不变量。
+     * 验证运行偏好、`80% / 16%` 自动上下文压缩区间不变量及可选 Embedding 向量配置。
      *
      * @param preferences 待校验偏好。
+     * @param validConnectionIds 当前配置中存在的合法连接 ID 集合。
      * @param violations 累积违规列表。
      */
     private fun validatePreferences(
         preferences: AiAgentPreferences,
+        validConnectionIds: Set<String>,
         violations: MutableList<String>,
     ) {
         if (preferences.defaultModelId != null && preferences.defaultModelId.isBlank()) {
@@ -199,6 +202,27 @@ object WorkspaceConfigValidator {
         }
         if (preferences.retainPercent >= preferences.autoCompactPercent) {
             violations += "preferences-retain-exceeds-compact-threshold"
+        }
+        if (preferences.webSearchMaxResults !in 1..10) {
+            violations += "preferences-web-search-max-results-out-of-range"
+        }
+        val searchBaseUrl = preferences.webSearchBaseUrl?.trim().orEmpty()
+        if (searchBaseUrl.isNotEmpty() && !isValidEndpointBaseUrl(searchBaseUrl)) {
+            violations += "preferences-web-search-base-url-invalid"
+        }
+        val embedding = preferences.embedding
+        if (embedding.dimensions != null && embedding.dimensions !in 64..4096) {
+            violations += "preferences-embedding-dimensions-out-of-range"
+        }
+        if (embedding.enabled) {
+            val connId = embedding.connectionId?.trim().orEmpty()
+            val modelId = embedding.modelId?.trim().orEmpty()
+            if (connId.isEmpty() || connId !in validConnectionIds) {
+                violations += "preferences-embedding-connection-missing"
+            }
+            if (modelId.isEmpty() || modelId.length > 160 || modelId.any { it.isISOControl() }) {
+                violations += "preferences-embedding-model-invalid"
+            }
         }
     }
 

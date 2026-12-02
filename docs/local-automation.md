@@ -1,30 +1,38 @@
-# 本机 API、CLI 与 MCP
+# 本机 API、常驻 Daemon、CLI 与 MCP
 
-桌面应用是工作区的唯一宿主。API、CLI 和 MCP 复用当前已解锁的会话、权限、索引、事务及加密审计，不另开工作区，也不要求外部 Agent 持有 Recovery Key。自部署 `server` 继续只处理密文。
+在桌面端，常驻无头 **`tagloom-daemon`** 是本机工作区的唯一宿主（拥有单写入者租约、加密会话、加密 SQLite 派生索引与后台双向密文同步），桌面 GUI 作为本机回环瘦客户端连接 Daemon，关闭窗口默认隐藏至托盘不锁库、不中断外部 Agent 连接。REST API、CLI、stdio MCP 与 **Streamable HTTP MCP（`/mcp`）** 全部复用同一加密工作区会话、权限、`AiAccessPolicy` 门禁、事务与加密审计；自部署 `server` 继续只处理密文。
 
-## 启动
+> 如需把 Tagloom 配置为 Claude Code、Codex、Antigravity、OpenCode 等本机或远程 SSH/局域网 Agent 的统一记忆中心，请一并阅读 [Agent 记忆中心设计文档](./agent-memory-center-design.md)、[接入配置指南](./agent-memory-setup.md) 与通用外部 Skill [tagloom-memory SKILL](./skills/tagloom-memory/SKILL.md)。
 
-桌面 API 需要显式配置以下环境变量：
+## 启动常驻 Daemon
+
+- 启动桌面应用（`.\gradlew.bat :app:desktopApp:run` 或打包版）会自动发现本机已运行的 `tagloom-daemon`，未运行时按需拉起独立无头守护进程（默认监听 `http://127.0.0.1:18742`，状态与 DPAPI 加密凭据存放于用户私有目录或 `TAGLOOM_DAEMON_HOME`）。
+- 也可手动以纯无头模式启动守护进程：
+
+```powershell
+.\gradlew.bat :app:desktopApp:runDaemon
+# 或传给桌面入口 --daemon 参数（支持 --port <N> 与 --no-auto-unlock）
+```
+
+如需通过环境变量覆写高级选项（仅用于脚本或测试隔离）：
 
 | 变量 | 用途 |
 | --- | --- |
-| `TAGLOOM_API_OWNER_TOKEN` | 持有者凭据，32–1024 字符，建议使用安全随机的 32 字节 Base64URL 文本 |
-| `TAGLOOM_API_PORT` | 本机可用端口，1–65535；没有默认监听端口 |
+| `TAGLOOM_DAEMON_HOME` | 覆写 Daemon 配置、发现文件与 DPAPI 凭据目录 |
+| `TAGLOOM_DAEMON_PORT` | 覆写 Daemon 监听端口（默认读取配置中的 `18742`） |
+| `TAGLOOM_API_OWNER_TOKEN` | 显式覆写本机 owner Token（32–1024 字符；未设置时由 Daemon 自动生成并经 DPAPI 保护保存） |
 
-两项均未配置时，桌面不启动 API；配置不完整或端口绑定失败时，桌面仍可运行，stderr 输出 `local_api_start_failed`。仅监听回环地址，并校验请求的 Host 与 Origin。
+桌面端也可直接在「设置 → 外部接入与常驻守护进程」查看运行状态与 `/mcp` 地址、签发/吊销持久化可撤销 Agent Token、热更新受信任反向代理/Tailscale Host 白名单（`/v1/daemon/` 内部 GUI 通道始终硬限定仅限本机回环 + owner 访问）。
 
-Windows PowerShell 示例，端口仅供示意：
+### 外部接入与 Streamable HTTP MCP（推荐）
 
-```powershell
-$randomBytes = [byte[]]::new(32)
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($randomBytes)
-$env:TAGLOOM_API_OWNER_TOKEN = [Convert]::ToBase64String($randomBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-[Array]::Clear($randomBytes, 0, $randomBytes.Length)
-$env:TAGLOOM_API_PORT = '8088'
-.\gradlew.bat :app:desktopApp:run
-```
+面向本机或经 SSH 隧道 / Tailscale / Caddy HTTPS 反向代理接入的外部 Agent，推荐直接使用内置 Streamable HTTP MCP 端点 `POST/GET/DELETE /mcp`（携带持久化可撤销 Bearer Token）：
 
-在桌面打开工作区后，使用另一个已配置相同地址与凭据的终端。CLI/MCP 只需要：
+- 暴露全部 25 个受控工具（含 4 个高阶记忆语义工具 `memory_bootstrap`、`memory_recall`、`memory_remember`、`memory_forget` 与 21 个通用笔记工具）以及 `memory://core` 等 MCP 资源；
+- 签发 `persistent: true` 且 `trustedDirectWrite: true` 的 Agent Token 后，跨 Daemon 重启与重解锁自动恢复，记忆与 `ALLOW` 普通笔记免审批经 `TransactionCoordinator` 直写并留审计，而 `REFERENCE_ONLY` / `LOCKED` 仍被硬拒绝、`delete_note` 与 `export_note` 始终要求持有者二次确认；
+- 工作区锁定时返回稳定 `423 workspace_locked`，绝不静默降级或绕过解锁。
+
+CLI 同样支持 `tagloom grants` 查看已签发授权、`POST /v1/memories/{bootstrap|recall|remember|forget}` 直接调用记忆 REST 端点，以及传统环境变量配置：
 
 | 变量 | 用途 |
 | --- | --- |

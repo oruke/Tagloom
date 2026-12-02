@@ -1,12 +1,8 @@
 package com.oruke.tagloom.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,17 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,26 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.oruke.tagloom.core.ai.AgentCitationStatus
 import com.oruke.tagloom.core.ai.AgentCompactionItem
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
-import com.oruke.tagloom.core.ai.AgentReadToolCatalog
 import com.oruke.tagloom.core.ai.AgentSourceEntry
 import com.oruke.tagloom.core.ai.AgentThreadMessage
 import com.oruke.tagloom.core.ai.AgentToolTrace
-import com.oruke.tagloom.core.ai.AgentVerifiedTextSegment
+import com.oruke.tagloom.core.ai.AgentTurnStage
+import com.oruke.tagloom.core.ai.AgentWebSource
 import com.oruke.tagloom.core.ai.AiChatRole
-import com.oruke.tagloom.core.ai.SourceLedger
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
@@ -68,18 +55,31 @@ import tagloom.app.shared.generated.resources.agent_msg_appended_toast
 import tagloom.app.shared.generated.resources.agent_msg_copied_toast
 import tagloom.app.shared.generated.resources.agent_msg_saved_new_toast
 import tagloom.app.shared.generated.resources.agent_msg_stopped_badge
-import tagloom.app.shared.generated.resources.agent_msg_thinking_title
 import tagloom.app.shared.generated.resources.ic_copy
 import tagloom.app.shared.generated.resources.ic_note_save
 import tagloom.app.shared.generated.resources.ic_plus
 import tagloom.app.shared.generated.resources.ic_sparkle
 
 /**
- * 渲染会话历史消息流、流式进行中卡片、可折叠只读轨迹条、`SourceLedger` 防幻觉来源角标与纯图标消息动作栏。
+ * 渲染会话历史消息流、乐观上屏用户消息、流式实时执行过程卡片、GFM Markdown 正文、`SourceLedger` 本地角标、
+ * 独立联网外链来源胶囊与纯图标消息动作栏。
+ *
+ * @param messages 已确认的会话消息列表。
+ * @param pendingUserMessage 刚刚发送、尚待落盘的乐观上屏用户消息（为空表示无在途提问）。
+ * @param compactions 历史上下文压缩摘要节点列表。
+ * @param activeCompactionId 当前活跃压缩游标 ID。
+ * @param liveProgress 当前在途流式推理进度状态。
+ * @param citationStatuses 各来源角标与最新笔记快照比对状态映射。
+ * @param onJumpToCitation 点击来源角标跳转原文的回调。
+ * @param onAppendToNote 将回复 Markdown 追加至当前笔记的回调。
+ * @param onSaveAsNewNote 将回复 Markdown 另存为新笔记的回调。
+ * @param proposalSlot 可选细粒度修改提案卡片槽位。
+ * @param modifier 外部修饰符。
  */
 @Composable
 internal fun AgentMessageList(
     messages: List<AgentThreadMessage>,
+    pendingUserMessage: AgentThreadMessage? = null,
     compactions: List<AgentCompactionItem> = emptyList(),
     activeCompactionId: String? = null,
     liveProgress: AgentHarnessProgress?,
@@ -94,15 +94,26 @@ internal fun AgentMessageList(
     var actionNotice by remember { mutableStateOf<String?>(null) }
     val compactionsByMessageId = remember(compactions) { compactions.groupBy { it.upToMessageId } }
 
-    LaunchedEffect(messages.size, compactions.size, liveProgress?.streamingContent?.length) {
-        val totalItems = messages.size + if (liveProgress != null) 1 else 0
+    // 监听消息新增、用户乐观上屏、流式文本/思考/步骤推进，自动平滑跟踪最新内容底部
+    LaunchedEffect(
+        messages.size,
+        pendingUserMessage?.id,
+        compactions.size,
+        liveProgress?.streamingContent?.length,
+        liveProgress?.streamingThinking?.length,
+        liveProgress?.toolTraces?.size,
+        liveProgress?.stage,
+    ) {
+        val totalItems = messages.size +
+            (if (pendingUserMessage != null) 1 else 0) +
+            (if (liveProgress != null) 1 else 0)
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
         }
     }
 
     Box(modifier.fillMaxSize()) {
-        if (messages.isEmpty() && liveProgress == null) {
+        if (messages.isEmpty() && pendingUserMessage == null && liveProgress == null) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -152,9 +163,12 @@ internal fun AgentMessageList(
                             thinkingSummary = msg.thinkingSummary,
                             toolTraces = msg.toolTraces,
                             sources = msg.sources,
+                            webSources = msg.webSources,
                             stoppedByUser = msg.stoppedByUser,
                             guardrailNotice = msg.guardrailNotice,
                             isStreaming = false,
+                            stage = AgentTurnStage.GENERATING,
+                            activeToolLabel = null,
                             citationStatuses = citationStatuses,
                             onJumpToCitation = onJumpToCitation,
                             onCopied = { actionNotice = copiedLabel },
@@ -183,6 +197,11 @@ internal fun AgentMessageList(
                         )
                     }
                 }
+                if (pendingUserMessage != null) {
+                    item(key = "pending-user-${pendingUserMessage.id}") {
+                        UserMessageBubble(pendingUserMessage)
+                    }
+                }
                 if (liveProgress != null) {
                     item(key = "live-streaming-progress") {
                         AssistantMessageCard(
@@ -191,9 +210,12 @@ internal fun AgentMessageList(
                             thinkingSummary = liveProgress.streamingThinking,
                             toolTraces = liveProgress.toolTraces,
                             sources = liveProgress.sources,
+                            webSources = liveProgress.webSources,
                             stoppedByUser = false,
                             guardrailNotice = null,
                             isStreaming = true,
+                            stage = liveProgress.stage,
+                            activeToolLabel = liveProgress.activeToolLabel,
                             citationStatuses = citationStatuses,
                             onJumpToCitation = onJumpToCitation,
                             onCopied = {},
@@ -210,7 +232,7 @@ internal fun AgentMessageList(
 
         actionNotice?.let { notice ->
             LaunchedEffect(notice) {
-                kotlinx.coroutines.delay(1800)
+                delay(1800)
                 actionNotice = null
             }
             Surface(
@@ -233,9 +255,26 @@ internal fun AgentMessageList(
 }
 
 /**
- * 渲染助手回复卡片，包含可折叠轨迹条、可折叠思考摘要、`SourceLedger` 核验角标及纯图标动作条。
+ * 渲染单条助手回复卡片：实时执行过程时间线、GFM Markdown 正文、联网外链来源胶囊与底部纯图标动作栏。
+ *
+ * @param messageId 助手消息唯一 ID。
+ * @param content 正文 Markdown 源码。
+ * @param thinkingSummary 思考推理摘要文本。
+ * @param toolTraces 工具调用轨迹列表。
+ * @param sources 本地笔记防幻觉来源台账。
+ * @param webSources 联网工具真实读取到的外部网页来源。
+ * @param stoppedByUser 是否由用户主动中断。
+ * @param guardrailNotice 单轮步数或预算护栏提示。
+ * @param isStreaming 是否正处于流式推理中。
+ * @param stage 当前流式阶段。
+ * @param activeToolLabel 当前准备/执行中工具的中文动态描述。
+ * @param citationStatuses 笔记来源角标实时核对状态映射。
+ * @param onJumpToCitation 点击笔记角标回调。
+ * @param onCopied 点击复制回调。
+ * @param onAppend 点击追加到笔记回调。
+ * @param onSaveNew 点击另存为新笔记回调。
+ * @param proposalContent 可选修改提案卡片槽位。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Suppress("DEPRECATION")
 @Composable
 private fun AssistantMessageCard(
@@ -244,9 +283,12 @@ private fun AssistantMessageCard(
     thinkingSummary: String,
     toolTraces: List<AgentToolTrace>,
     sources: List<AgentSourceEntry>,
+    webSources: List<AgentWebSource>,
     stoppedByUser: Boolean,
     guardrailNotice: String?,
     isStreaming: Boolean,
+    stage: AgentTurnStage,
+    activeToolLabel: String?,
     citationStatuses: Map<Int, AgentCitationStatus>,
     onJumpToCitation: (AgentSourceEntry) -> Unit,
     onCopied: () -> Unit,
@@ -255,120 +297,36 @@ private fun AssistantMessageCard(
     proposalContent: (@Composable () -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
-    var tracesExpanded by remember(messageId) { mutableStateOf(false) }
-    var thinkingExpanded by remember(messageId) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth().testTag("agent-assistant-msg-$messageId"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (toolTraces.isNotEmpty()) {
-            val summaryText = AgentReadToolCatalog.summarizeTrajectory(toolTraces)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { tracesExpanded = !tracesExpanded }
-                    .testTag("agent-trajectory-strip-$messageId"),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = summaryText,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = if (tracesExpanded) "▴" else "▾",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (tracesExpanded) {
-                        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        toolTraces.forEach { trace ->
-                            Text(
-                                text = "• ${trace.summary}",
-                                modifier = Modifier.padding(vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        AgentExecutionTimelineCard(
+            messageId = messageId,
+            isStreaming = isStreaming,
+            stage = stage,
+            activeToolLabel = activeToolLabel,
+            thinkingSummary = thinkingSummary,
+            toolTraces = toolTraces,
+        )
 
-        if (thinkingSummary.isNotBlank()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { thinkingExpanded = !thinkingExpanded }
-                    .testTag("agent-thinking-strip-$messageId"),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text(
-                        text = "${stringResource(Res.string.agent_msg_thinking_title)} ${if (thinkingExpanded) "▴" else "▾"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (thinkingExpanded) {
-                        Text(
-                            text = thinkingSummary,
-                            modifier = Modifier.padding(top = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        val segments = remember(content, sources) { SourceLedger.parseSegments(content, sources) }
-        if (segments.isNotEmpty()) {
-            val inlineMap = mutableMapOf<String, InlineTextContent>()
-            val annotated = buildAnnotatedString {
-                segments.forEachIndexed { idx, segment ->
-                    when (segment) {
-                        is AgentVerifiedTextSegment.PlainText -> append(segment.text)
-                        is AgentVerifiedTextSegment.VerifiedCitation -> {
-                            val inlineId = "cite-$messageId-$idx"
-                            val widthSp = (22 + segment.sourceIndex.toString().length * 7).sp
-                            inlineMap[inlineId] = InlineTextContent(
-                                Placeholder(
-                                    width = widthSp,
-                                    height = 20.sp,
-                                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
-                                ),
-                            ) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CitationBadgeWithPreview(
-                                        keySuffix = "$messageId-$idx",
-                                        entry = segment.entry,
-                                        status = citationStatuses[segment.sourceIndex] ?: AgentCitationStatus.VERIFIED,
-                                        onJumpToCitation = onJumpToCitation,
-                                    )
-                                }
-                            }
-                            appendInlineContent(inlineId, "[${segment.sourceIndex}]")
-                        }
-                    }
-                }
-            }
-            Text(
-                text = annotated,
-                inlineContent = inlineMap,
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+        if (content.isNotEmpty()) {
+            AgentMarkdownContent(
+                messageId = messageId,
+                markdown = content,
+                sources = sources,
+                citationStatuses = citationStatuses,
+                isStreaming = isStreaming,
+                onJumpToCitation = onJumpToCitation,
             )
-        } else if (isStreaming) {
-            Text("…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        if (webSources.isNotEmpty()) {
+            AgentWebSourcesBar(
+                messageId = messageId,
+                webSources = webSources,
+            )
         }
 
         if (stoppedByUser) {

@@ -75,8 +75,7 @@ class DateTimeSettingsFlowTest {
             onNodeWithTag("datetime-custom-pattern").performTextReplacement("dd/MM/yyyy")
             onNodeWithTag("datetime-apply-pattern").performClick()
             waitUntil(timeoutMillis = 15_000) { runBlocking { dates.store.load().customDatePattern == "dd/MM/yyyy" } }
-            onNodeWithContentDescription("返回设置").performClick()
-            onNodeWithText("返回笔记").performClick()
+            onNodeWithTag("settings_close_button").performClick()
             onNodeWithText("16/09/2026").assertIsDisplayed()
             onNodeWithText("16/09/2026 7:15 下午").assertIsDisplayed().performClick()
             // 没有改动时不能重新解析分钟级显示文本，否则会丢失原始秒和毫秒。
@@ -135,8 +134,7 @@ class DateTimeSettingsFlowTest {
             waitForPreview("2026-09-17 01:52")
             onNodeWithTag("datetime-reset").performScrollTo().performClick()
             waitUntil(timeoutMillis = 15_000) { runBlocking { dates.store.load() == DateTimePreferences() } }
-            onNodeWithContentDescription("返回设置").performClick()
-            onNodeWithText("返回笔记").performClick()
+            onNodeWithTag("settings_close_button").performClick()
             onNodeWithText("2026/9/17 07:15").assertIsDisplayed()
             onNodeWithText("2026/9/16").performClick()
             onNodeWithTag("temporal-value-input").performTextReplacement("")
@@ -241,11 +239,18 @@ class DateTimeSettingsFlowTest {
         note
     }
 
-    /** 从已解锁的生产导航进入日期时间设置。 */
+    /** 从已解锁的生产导航进入日期时间设置（宽屏默认就在通用页，窄屏需点选通用分类）。 */
     private fun ComposeUiTest.openDateTimeSettings() {
         onNode(hasText("设置") and hasClickAction()).performClick()
-        onNodeWithText("调整").performClick()
-        waitUntil { onAllNodes(hasTestTag("datetime-zone") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 15_000) {
+            onAllNodes(hasTestTag("datetime-zone") or hasTestTag("settings_nav_general")).fetchSemanticsNodes().isNotEmpty()
+        }
+        if (onAllNodesWithTag("datetime-zone").fetchSemanticsNodes().isEmpty()) {
+            onNodeWithTag("settings_nav_general").performClick()
+        }
+        waitUntil(timeoutMillis = 15_000) {
+            onAllNodes(hasTestTag("datetime-zone") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     /**

@@ -1,71 +1,29 @@
 # Tagloom 品牌 Logo 设计规范与交付文档
 
-本文档记录「Tagloom」应用 Logo 的设计演进、根源诊断及 v5 实心色块架构候选方案（`logo-05-solid-a.svg` 与 `logo-05-solid-b.svg`）。
+本文档记录「Tagloom」应用当前正式定稿的品牌 Logo（**v6 Interlace Knot · 黑曜靛蓝几何编织结**，`brand/logo-06-interlace.svg`）以及各平台图标资产的规范说明。
 
 ---
 
-## 品牌理念与设计调性
+## 品牌理念与视觉语言
 
-- **名称释义**：Tagloom = Tag（标签）+ Loom（织机）。象征将零散的笔记、片段通过标签与双链交织成有生命力的知识网络。
-- **定位**：加密、本地优先、注重隐私的标签化笔记应用（KMP 跨平台架构，首发 Windows 桌面端）。
-- **气质要求**：现代、克制、可靠、轻盈。融合「加密隐私」的专业安全感与「织连知识」的优雅秩序感。
-
----
-
-## 💡 v5 根源诊断：为什么 16px 下 stroke 线条必然失败？
-
-在连续 4 轮小尺寸实测与目检中，之前的版本均无法在 16px（Windows 任务栏/标题栏/托盘）下达到满意的清晰度：
-
-1. **stroke 线宽抗锯齿衰减机制**：
-   - 之前的所有版本（v1~v4）均采用 SVG 的 `stroke` 线条来绘制 T 字结构（1024 坐标系下线宽 84~144px）。
-   - 在 16px 极限分辨率下，144px 折算像素仅为 **2.25px**。抗锯齿引擎在处理 2.25px 宽度的半像素边界 stroke 时，会将边缘像素平均化计算，导致线条边缘严重发虚、发灰、亮度大幅衰减，在小尺寸下看起来“糊成一坨”。
-2. **实心 Fill (Solid Fill Architecture) 的破解原理**：
-   - 业内工业级 16px 图标（如 VS Code 蓝底白 V、Word 蓝底白 W、Obsidian 纯色剪影）的标准解法是 **纯实心色块 (`fill`)**。
-   - 使用实心圆角方块底座 + 内部粗壮居中的 **实心剪影图形 (`fill`)**，在 16px 栅格下直接填充连续实心像素点阵，不依赖线条 stroke 的半像素抗锯齿计算，边缘呈现实打实的 3px 宽高对比块，轮廓极其锐利！
+- **名称释义**：Tagloom = Tag（标签）+ Loom（织机），象征将分散的笔记、标签与双链编织为有序的知识网络。
+- **定稿图形（`brand/logo-06-interlace.svg`）**：
+  - **形态**：45° 旋转的「双带正交交织结（Interlace Knot）」，一白一靛蓝两条封闭胶囊环在四个交点上下交替穿插，以真实 SVG `<mask>` 切口呈现无缝立体编织结构。
+  - **底色体系**：黑曜靛蓝深色底座（`#1F213B` → `#121426` → `#0A0B14`）叠加强克制左上角靛蓝柔光与 14px 顶部高光描边，在浅色与深色系统任务栏/桌面均保持清晰外轮廓。
+  - **品牌主色**：纯白（`#FFFFFF`）+ 钴靛蓝渐变（`#A5B4FC` → `#6366F1`），与应用内 Cobalt-Indigo 强调色（浅色 `#4F46E5` / 深色 `#818CF8`）严格统一。
 
 ---
 
-## 🎨 v5 实心色块架构两款候选方案
+## 全平台已导出图标资产清单
 
-### 候选 A：实心蓝底座 + 白色实心 T (`brand/logo-05-solid-a.svg`)
-- **视觉原型**：借鉴 VS Code (蓝底白 V) 与 Word (蓝底白 W) 的标准桌面 16px 图标形态。
-- **底座背景**：皇家蓝渐变底座 (`#0284C7` → `#1E3A8A`)，铺满图标，圆角 `rx="224"`。
-- **T 字剪影**：粗壮居中的纯白实心 T 字 (`fill="#FFFFFF"`)。横梁厚度 160px (15.6%)，竖带宽度 160px (15.6%)，横竖交织处保留编织压盖切口。
-- **16px 表现**：皇家蓝方块 + 纯白 T 字剪影，对比度达 **12.5:1**。在 Windows 深色任务栏（`#1F1F1F`）与浅色任务栏上均极其醒目且边界极其锐利。
-
-### 候选 B：白色底座 + 实心深蓝 T (`brand/logo-05-solid-b.svg`)
-- **视觉原型**：借鉴 365 亮色徽章与 Notion 白底剪影形态。
-- **底座背景**：瓷白浅灰渐变底座 (`#FFFFFF` → `#F1F5F9`)，圆角 `rx="224"`。在 Windows 深色任务栏（`#1F1F1F`）上形成边界高亮锐利的亮色方形徽章。
-- **T 字剪影**：粗壮居中的皇家蓝实心 T 字 (`fill="url(#t-solid-b)"`，`#0284C7` → `#1E3A8A`)。
-- **16px 表现**：瓷白方块 + 皇家蓝 T 字剪影，对比度达 **12.5:1**。
-
----
-
-## 📊 16px 点阵实测数据与自检结论
-
-使用 `cairosvg` + `Pillow` 测算 Candidate A 与 Candidate B 在 16×16 点阵下的点阵数据：
-
-| 测算项 | Candidate A (`logo-05-solid-a.svg`) | Candidate B (`logo-05-solid-b.svg`) |
+| 平台 / 用途 | 目标文件 | 规格 |
 | --- | --- | --- |
-| **底座呈现** | 16×16 px 皇家蓝实心方块（`#0284C7` → `#1E3A8A`） | 16×16 px 瓷白实心方块（`#FFFFFF` → `#F1F5F9`） |
-| **T 字横梁实心宽度** | **2.5px 高** (y=5..6)，**10.0px 宽** (x=3..12) 纯白实心块 | **2.5px 高** (y=5..6)，**10.0px 宽** (x=3..12) 深蓝实心块 |
-| **T 字竖干实心宽度** | **2.5px 宽** (x=7..8)，**8.0px 高** (y=4..11) 纯白实心块 | **2.5px 宽** (x=7..8)，**8.0px 高** (y=4..11) 深蓝实心块 |
-| **咬合节点** | 横竖交织处保留 2.5px×0.5px 编织压盖切线 | 横竖交织处保留 2.5px×0.5px 编织压盖切线 |
-| **对比度 (WCAG)** | **12.5 : 1** (Pure White on Royal Blue) | **12.5 : 1** (Royal Blue on White / White on Dark Taskbar) |
-
----
-
-## 💡 终极推荐结论
-
-**首选推荐：候选 A (`brand/logo-05-solid-a.svg`，实心蓝底座 + 白色实心 T)**
-
-### 推荐理由：
-1. **16px 极限清晰度最强**：在 Windows 深色任务栏（`#1F1F1F`）上，皇家蓝实心底座呈现清晰独立的外边框，内部 2.5px 粗壮的纯白 `RGB(255, 255, 255)` T 字剪影在 16px 下白得极其耀眼、轮廓极其硬朗，彻底解决了发灰、发虚的问题。
-2. **极佳的大尺寸质感**：256px / 1024px 大尺寸下，实心蓝底座结合现代粗壮 T 字母剪影，具备类似 VS Code、Word、Figma 般国际一线软件的大牌工业感与力量感。
-
----
-
-## 🖼️ 对比图与预览工具
-
-- **实测点阵对比图**：`brand/logo-05-candidates.png`（包含上半部分 A 候选与下半部分 B 候选在 256px、32px 以及 16px 放大 8 倍网格点阵的并排展示）。
-- **浏览器预览**：直接打开 `brand/preview.html` 实时体验两款候选图标。
+| 品牌矢量母版 | `brand/logo-06-interlace.svg` | 1024×1024 SVG |
+| 跨平台 Compose UI / 窗口图标 | `app/shared/src/commonMain/composeResources/drawable/app_logo.png` | 512×512 RGBA PNG |
+| Windows 系统托盘图标 | `app/desktopApp/src/main/resources/tray-logo.png` | 256×256 RGBA PNG |
+| Windows 安装包 / 可执行图标 | `app/desktopApp/desktop-icons/icon-windows.ico` | 多分辨率 ICO（256/128/64/48/32/24/16 独立矢量光栅化） |
+| macOS 安装包图标 | `app/desktopApp/desktop-icons/icon-mac.icns` | Apple ICNS（84% 标准安全区内缩，16px–1024px 全套 PNG 块） |
+| Linux 桌面图标 | `app/desktopApp/desktop-icons/icon-linux.png` | 512×512 RGBA PNG |
+| iOS AppIcon | `app/iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png` | 1024×1024 RGB 不透明满铺 PNG（由系统自动裁切圆角） |
+| Android Adaptive Icon | `app/androidApp/src/main/res/drawable/ic_launcher_background.xml` + `drawable-nodpi/ic_launcher_foreground.png` | 黑曜靛蓝矢量渐变背景 + 432×432 安全区居中透明前景 |
+| Android 传统密度图标 | `app/androidApp/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher{,_round}.png` | 48 / 72 / 96 / 144 / 192 RGBA PNG（圆角方形 + 圆形） |

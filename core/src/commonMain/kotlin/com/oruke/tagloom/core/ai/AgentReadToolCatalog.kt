@@ -129,16 +129,59 @@ interface AgentHarnessWorkspacePort {
             succeeded = false,
         ),
     )
+
+    /**
+     * 加载当前工作区所有有效且允许 AI 读取（`ALLOW`）的「核心常驻」记忆，用于会话冷启动自动注入。
+     *
+     * @param maxCharacters 注入核心记忆的最大字符预算。
+     * @return 格式化后的核心记忆上下文与真实来源候选列表。
+     */
+    suspend fun loadCoreMemoriesPromptContext(
+        maxCharacters: Int,
+    ): AgentResolvedContextPayload = AgentResolvedContextPayload(
+        formattedContextBlock = "",
+        sources = emptyList(),
+        blockedRefIds = emptySet(),
+        truncatedByBudget = false,
+    )
+
+    /**
+     * 执行内置 Agent 的直接记忆写入工具（`memory_remember` / `memory_forget`），不经 Diff 阻塞直接原子落盘。
+     *
+     * 仅允许在非无痕会话且工作区偏好开启记忆直写时由 [AgentHarness] 触发；
+     * 普通手写笔记仍必须走 [prepareWriteProposal] 保留原位 Diff 审阅。
+     *
+     * @param callId 模型工具调用 ID。
+     * @param tool 目标记忆写工具枚举。
+     * @param argumentsJson 模型传入的原始 JSON 参数文本。
+     * @param maxResultCharacters 返回 JSON 字符上限。
+     * @return 工具结果 JSON、来源证据与界面轨迹摘要。
+     */
+    suspend fun executeDirectMemoryWrite(
+        callId: String,
+        tool: AgentToolName,
+        argumentsJson: String,
+        maxResultCharacters: Int,
+    ): AgentReadToolExecutionOutcome = AgentReadToolExecutionOutcome(
+        resultJson = """{"error":"memory_write_not_supported"}""",
+        sources = emptyList(),
+        trace = AgentToolTrace(
+            callId = callId,
+            toolName = tool.name.lowercase(),
+            summary = "当前端口未启用记忆直写",
+            succeeded = false,
+        ),
+    )
 }
 
 /**
- * 维护内置 Agent Harness 共享自 [ExternalToolDefinitions] 的 14 个只读知识工具与 3 个细粒度修改提案工具目录。
+ * 维护内置 Agent Harness 共享自 [ExternalToolDefinitions] 的只读知识/记忆工具、记忆直写工具与细粒度写提案工具目录。
  *
- * 严格遵循 `docs/agent-design.md §3.1`：内置模型绝不暴露 `delete_note` 与文件导出 `export_note`，
- * 所有写工具仅生成 `PENDING` 待确认 Diff 提案，必须由用户点击确认后方能落盘。
+ * 内置模型绝不暴露 `delete_note` 与文件导出 `export_note`；普通笔记修改仅生成 `PENDING` 待确认 Diff 提案，
+ * 记忆写入工具仅在非无痕会话且偏好开启时开放直写。
  */
 object AgentReadToolCatalog {
-    /** 允许向内置模型暴露的 14 个只读知识工具枚举集合。 */
+    /** 允许向内置模型暴露的只读知识与记忆召回工具枚举集合。 */
     val allowedReadTools: Set<AgentToolName> = setOf(
         AgentToolName.SEARCH_NOTES,
         AgentToolName.QUERY_NOTES,
@@ -154,6 +197,8 @@ object AgentReadToolCatalog {
         AgentToolName.RUN_SAVED_QUERY,
         AgentToolName.SUGGEST_TAGS,
         AgentToolName.SUGGEST_PROPERTIES,
+        AgentToolName.MEMORY_BOOTSTRAP,
+        AgentToolName.MEMORY_RECALL,
     )
 
     /** 允许向内置模型暴露的 3 个受控写提案工具枚举集合（绝不包含 `DELETE_NOTE` 与 `EXPORT_NOTE`）。 */
@@ -163,11 +208,20 @@ object AgentReadToolCatalog {
         AgentToolName.UPDATE_NOTE_METADATA,
     )
 
-    /** 仅包含 14 个只读知识工具的标准 JSON Schema 定义列表。 */
+    /** 允许向内置模型（非无痕会话）暴露的记忆直写工具集合。 */
+    val allowedDirectMemoryWriteTools: Set<AgentToolName> = setOf(
+        AgentToolName.MEMORY_REMEMBER,
+        AgentToolName.MEMORY_FORGET,
+    )
+
+    /** 仅包含只读知识与记忆召回工具的标准 JSON Schema 定义列表。 */
     val definitions: List<AiToolDefinition> = toToolDefinitions(allowedReadTools)
 
-    /** 包含 14 个只读知识工具与 3 个待确认写提案工具的完整标准 JSON Schema 定义列表。 */
+    /** 包含只读工具与待确认写提案工具的标准 JSON Schema 定义列表。 */
     val allDefinitions: List<AiToolDefinition> = toToolDefinitions(allowedReadTools + allowedProposalTools)
+
+    /** 记忆直写工具的标准 JSON Schema 定义列表。 */
+    val directMemoryWriteDefinitions: List<AiToolDefinition> = toToolDefinitions(allowedDirectMemoryWriteTools)
 
     /**
      * 按工具函数名查找允许内置 Harness 执行的只读工具枚举。
@@ -187,6 +241,16 @@ object AgentReadToolCatalog {
      */
     fun resolveProposalTool(name: String): AgentToolName? = ExternalToolDefinitions.all
         .firstOrNull { definition -> definition.name == name && definition.tool in allowedProposalTools }
+        ?.tool
+
+    /**
+     * 按工具函数名查找允许内置 Harness 直接落盘的记忆写工具枚举。
+     *
+     * @param name 模型返回的工具函数名。
+     * @return 匹配到的记忆写工具枚举；否则返回 `null`。
+     */
+    fun resolveDirectMemoryWriteTool(name: String): AgentToolName? = ExternalToolDefinitions.all
+        .firstOrNull { definition -> definition.name == name && definition.tool in allowedDirectMemoryWriteTools }
         ?.tool
 
     /**
@@ -213,18 +277,27 @@ object AgentReadToolCatalog {
         }
 
     /**
-     * 将连续多次只读工具调用折叠为面向界面的单行摘要标题。
+     * 将连续多次知识库与联网工具调用折叠为面向界面的单行摘要标题。
      *
      * @param traces 当前回合累积的工具调用轨迹列表。
-     * @return 紧凑中文摘要（含精读篇数、段落数及自动跳过的受保护笔记数）。
+     * @return 紧凑中文摘要（含精读篇数、联网步数、段落数及自动跳过的受保护笔记数）。
      */
     fun summarizeTrajectory(traces: List<AgentToolTrace>): String {
         if (traces.isEmpty()) return ""
         val totalReadNotes = traces.sumOf(AgentToolTrace::readNoteCount)
         val totalReadBlocks = traces.sumOf(AgentToolTrace::readBlockCount)
         val totalSkipped = traces.sumOf(AgentToolTrace::skippedProtectedCount)
+        val webSteps = traces.count { AgentWebToolCatalog.isWebTool(it.toolName) }
+        val running = traces.lastOrNull { it.status == AgentToolTraceStatus.RUNNING }
+        if (running != null) {
+            return running.summary
+        }
         val baseText = when {
             traces.size == 1 && totalSkipped == 0 -> traces.single().summary
+            webSteps > 0 && totalReadNotes > 0 ->
+                "已执行 ${traces.size} 步（读取 $totalReadNotes 篇笔记 + $webSteps 次联网检索）"
+            webSteps == traces.size ->
+                "已执行 $webSteps 次联网查询"
             totalReadNotes > 0 && totalReadBlocks > 0 ->
                 "已执行 ${traces.size} 步检索并精读 $totalReadNotes 篇笔记 ($totalReadBlocks 个段落)"
             totalReadNotes > 0 ->
@@ -236,6 +309,58 @@ object AgentReadToolCatalog {
             "$baseText · 自动跳过 $totalSkipped 篇受策略保护笔记"
         } else {
             baseText
+        }
+    }
+
+    /**
+     * 为工具调用生成面向实时执行过程时间线的友好中文进行中描述（对参数做脱敏裁剪）。
+     *
+     * @param toolName 模型请求的工具函数名。
+     * @param argumentsJson 可选原始参数 JSON 字符串（工具准备阶段可为空）。
+     * @return 简洁易懂的中文动作标题。
+     */
+    fun describeRunningAction(toolName: String, argumentsJson: String? = null): String {
+        val parsedObj = argumentsJson?.let { raw ->
+            runCatching { com.oruke.tagloom.core.protocol.CanonicalJson.format.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        }
+        fun argString(key: String): String? =
+            (parsedObj?.get(key) as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+
+        return when (toolName) {
+            AgentWebToolCatalog.TOOL_WEB_SEARCH -> {
+                val query = argString("query")?.take(40)
+                if (query != null) "正在联网搜索「$query」…" else "正在准备联网搜索…"
+            }
+            AgentWebToolCatalog.TOOL_FETCH_WEBPAGE -> {
+                val url = argString("url")
+                if (url != null) "正在读取网页 ${AgentWebToolCatalog.extractDisplayDomain(url)}…" else "正在准备读取网页…"
+            }
+            "search_notes" -> {
+                val query = argString("query")?.take(32)
+                if (query != null) "正在检索笔记「$query」…" else "正在检索工作区笔记…"
+            }
+            "query_notes" -> "正在按条件筛选工作区笔记…"
+            "list_notes" -> "正在浏览工作区笔记列表…"
+            "get_note" -> "正在读取目标笔记内容…"
+            "get_block" -> "正在读取指定段落内容…"
+            "get_backlinks" -> "正在查询笔记反向链接…"
+            "get_tags", "get_tag_schema", "get_workspace_schema" -> "正在读取工作区类型与属性结构…"
+            "get_saved_queries", "get_saved_query", "run_saved_query" -> "正在执行已保存查询…"
+            "suggest_tags", "suggest_properties" -> "正在分析标签与属性建议…"
+            "create_note" -> "正在预演新建笔记提案…"
+            "patch_note_blocks" -> "正在预演正文局部修改提案…"
+            "update_note_metadata" -> "正在预演笔记元数据修改提案…"
+            "memory_bootstrap" -> "正在加载核心记忆与记忆目录…"
+            "memory_recall" -> {
+                val query = argString("query")?.take(32)
+                if (query != null) "正在召回记忆「$query」…" else "正在检索长期记忆…"
+            }
+            "memory_remember" -> {
+                val title = argString("title")?.take(32)
+                if (title != null) "正在保存记忆「$title」…" else "正在写入长期记忆…"
+            }
+            "memory_forget" -> "正在标记过时记忆…"
+            else -> "正在执行工具 $toolName…"
         }
     }
 }

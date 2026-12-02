@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.oruke.tagloom.App
+import com.oruke.tagloom.core.ai.AiConnectionPresetKind
+import com.oruke.tagloom.core.ai.AiConnectionPresets
+import com.oruke.tagloom.core.ai.AiModelToolsState
 import com.oruke.tagloom.workspace.ServerRecoveryTestEnvironment
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -22,13 +25,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 从正式 `App` 根节点驱动「设置 → Agent 与模型」完整交互闭环与桌面/窄屏真实渲染截图校验。
+ * 从正式 `App` 根节点驱动「设置中心 → AI 与模型（Cherry Studio 风格）」完整交互闭环与桌面/窄屏真实渲染截图校验。
  */
 @OptIn(ExperimentalTestApi::class)
 class AgentSettingsUiFlowTest {
     /**
-     * 验证预设填表、本机密钥保存与零回显、`/models` 拉取导入、模型上下文窗口切换（128K → 200K）、
-     * 工具调用实测以及自动压缩比例调整（80% → 85%）的完整交互流转。
+     * 验证内置服务商（含 Google Gemini 原生协议及代理 URL 重置）、自定义兼容连接连通性测试、
+     * 本机密钥零回显、可搜索 `/models` 多选导入弹窗、模型配置弹窗（128K → 200K + 工具调用实测）
+     * 以及 Agent 偏好子页 85% 自动压缩即时保存的完整真实闭环。
      */
     @Test
     fun configuresConnectionContextWindowProbeAndAutoCompactionThroughProductionUi() {
@@ -53,12 +57,22 @@ class AgentSettingsUiFlowTest {
                         waitUntil(timeoutMillis = 15_000) {
                             onAllNodesWithTag("settings_open_agent").fetchSemanticsNodes().isNotEmpty()
                         }
-                        onNodeWithTag("settings_open_agent").performScrollTo().performClick()
+                        onNodeWithTag("settings_open_agent").performClick()
                         waitUntil(timeoutMillis = 15_000) {
                             onAllNodesWithTag("agent_settings_screen").fetchSemanticsNodes().isNotEmpty()
                         }
 
-                        onNodeWithTag("conn_preset_openai_compatible").performScrollTo().performClick()
+                        // 1. 验证内置 Google Gemini 原生协议与代理 URL 一键还原默认。
+                        val geminiDefaultUrl = AiConnectionPresets.templateFor(AiConnectionPresetKind.GEMINI).defaultBaseUrl
+                        onNodeWithTag("conn_preset_gemini").performClick()
+                        onNodeWithTag("conn_protocol_gemini_native").assertIsDisplayed()
+                        onNodeWithTag("conn_base_url_input").assertTextContains(geminiDefaultUrl)
+                        onNodeWithTag("conn_base_url_input").performTextReplacement("https://proxy.example.invalid/v1beta")
+                        onNodeWithTag("conn_reset_base_url").performClick()
+                        onNodeWithTag("conn_base_url_input").assertTextContains(geminiDefaultUrl)
+
+                        // 2. 新建自定义 OpenAI 兼容连接，验证连通性测试、保存与本机密钥零明文回显。
+                        onNodeWithTag("conn_open_create").performClick()
                         onNodeWithTag("conn_name_input").performTextReplacement("Local Mock DeepSeek")
                         onNodeWithTag("conn_base_url_input").performTextReplacement(mockProvider.baseUrl)
                         onNodeWithTag("conn_api_key_input").performTextReplacement(secretApiKey)
@@ -79,38 +93,70 @@ class AgentSettingsUiFlowTest {
                             "界面语义树严禁回显原始 API Key 明文",
                         )
 
+                        // 3. 拉取远端模型并在可搜索多选弹窗中勾选导入 deepseek-chat。
                         onNodeWithTag("conn_fetch_models_$savedConnId").performScrollTo().performClick()
-                        waitForUiText("已成功从端点拉取模型列表。")
-                        onNodeWithTag("discovered_model_${savedConnId}_deepseek-chat").performScrollTo().performClick()
+                        waitUntil(timeoutMillis = 15_000) {
+                            onAllNodesWithTag("discovered_model_${savedConnId}_deepseek-chat")
+                                .fetchSemanticsNodes().isNotEmpty()
+                        }
+                        onNodeWithTag("discovered_model_${savedConnId}_deepseek-chat").performClick()
+                        onNodeWithTag("import_selected_models_button").performClick()
                         waitForUiText("模型与上下文窗口配置已保存。")
 
+                        // 4. 打开单模型配置弹窗：验证 128K -> 200K 上下文窗口切换与真实工具调用实测。
                         val compositeId = "$savedConnId::deepseek-chat"
-                        waitForUiText("上下文窗口: 128K tok · 80% 自动压缩线: 102.4K tok（保留近期约 20.4K tok）")
+                        onNodeWithTag("model_edit_$compositeId").performScrollTo().performClick()
+                        onNodeWithTag("model_form_compaction_preview").assertTextContains(
+                            "上下文窗口: 128K tok · 80% 自动压缩线: 102.4K tok（保留近期约 20.4K tok）",
+                        )
 
-                        onNodeWithTag("model_ctx_${compositeId}_200000").performScrollTo().performClick()
-                        waitForUiText("上下文窗口: 200K tok · 80% 自动压缩线: 160K tok（保留近期约 32K tok）")
+                        onNodeWithTag("model_ctx_preset_dropdown").performClick()
+                        onNodeWithTag("model_form_ctx_200000").performClick()
+                        onNodeWithTag("model_form_compaction_preview").assertTextContains(
+                            "上下文窗口: 200K tok · 80% 自动压缩线: 160K tok（保留近期约 32K tok）",
+                        )
 
-                        onNodeWithTag("model_probe_$compositeId").performScrollTo().performClick()
-                        waitForUiText("工具调用实测通过，已标记为「工具: 已实测」。")
+                        onNodeWithTag("model_probe_$compositeId").performClick()
+                        waitUntil(timeoutMillis = 15_000) {
+                            runBlocking {
+                                device.gateway.agentConfig.load().config.models
+                                    .firstOrNull { it.id == compositeId }?.toolsState == AiModelToolsState.VERIFIED
+                            }
+                        }
+                        onNodeWithTag("model_save_button").performClick()
+                        waitUntil(timeoutMillis = 15_000) {
+                            onAllNodesWithTag("model_save_button").fetchSemanticsNodes().isEmpty()
+                        }
                         onNodeWithTag("model_tools_badge_$compositeId").assertTextEquals("工具: 已实测")
-
-                        onNodeWithTag("pref_compact_chip_85").performScrollTo().performClick()
-                        onNodeWithTag("pref_save_button").performScrollTo().performClick()
-                        waitForUiText("自动压缩与运行边界偏好已保存。")
-                        waitForUiText("上下文窗口: 200K tok · 85% 自动压缩线: 170K tok（保留近期约 32K tok）")
-
                         captureAgentUiScreenshot("agent-settings-desktop.png")
+
+                        // 5. 切到「Agent 偏好」子页将自动压缩线调至 85%（即时保存），再核对 170K 预览。
+                        onNodeWithTag("agent_tab_preferences").performClick()
+                        onNodeWithTag("pref_compact_chip_85").performScrollTo().performClick()
+                        waitUntil(timeoutMillis = 15_000) {
+                            runBlocking { device.gateway.agentConfig.load().config.preferences.autoCompactPercent == 85 }
+                        }
+                        captureAgentUiScreenshot("agent-preferences-desktop.png")
+
+                        onNodeWithTag("agent_tab_providers").performClick()
+                        onNodeWithTag("model_edit_$compositeId").performScrollTo().performClick()
+                        onNodeWithTag("model_form_compaction_preview").assertTextContains(
+                            "上下文窗口: 200K tok · 85% 自动压缩线: 170K tok（保留近期约 32K tok）",
+                        )
+                        onNodeWithTag("model_cancel_button").performClick()
                     }
 
                     val persisted = runBlocking { device.gateway.agentConfig.load() }
                     val model = persisted.config.models.single()
                     assertEquals(200_000, model.contextWindowTokens)
+                    assertEquals(AiModelToolsState.VERIFIED, model.toolsState)
                     assertEquals(170_000, model.autoCompactThresholdTokens(persisted.config.preferences.autoCompactPercent))
                     assertFalse(savedConnId.isBlank())
                     assertTrue(mockProvider.probeRequestCount >= 1)
 
                     runBlocking { device.gateway.lock() }
 
+                    // 6. 窄屏移动端视口重开，核对已保存服务商与模型列表可完整展示。
                     runDesktopComposeUiTest(width = 440, height = 860) {
                         setContent { App(capabilities = device.capabilities) }
                         waitForUiText("设置")
@@ -118,8 +164,12 @@ class AgentSettingsUiFlowTest {
                         waitUntil(timeoutMillis = 15_000) {
                             onAllNodesWithTag("settings_open_agent").fetchSemanticsNodes().isNotEmpty()
                         }
-                        onNodeWithTag("settings_open_agent").performScrollTo().performClick()
-                        waitForUiText("上下文窗口: 200K tok · 85% 自动压缩线: 170K tok（保留近期约 32K tok）")
+                        onNodeWithTag("settings_open_agent").performClick()
+                        waitUntil(timeoutMillis = 15_000) {
+                            onAllNodesWithTag("model_row_${savedConnId}::deepseek-chat")
+                                .fetchSemanticsNodes().isNotEmpty()
+                        }
+                        onNodeWithTag("model_tools_badge_${savedConnId}::deepseek-chat").assertTextEquals("工具: 已实测")
                         captureAgentUiScreenshot("agent-settings-compact.png")
                     }
                 }
@@ -131,6 +181,8 @@ class AgentSettingsUiFlowTest {
 
     /**
      * 等待目标文本出现在语义树中，超时时输出当前截图以便诊断。
+     *
+     * @param expectedText 预期在界面中出现的完整文案。
      */
     private fun ComposeUiTest.waitForUiText(expectedText: String) {
         try {
@@ -145,6 +197,8 @@ class AgentSettingsUiFlowTest {
 
     /**
      * 将真实 Skia 渲染帧保存为 PNG 供视觉验收检查。
+     *
+     * @param filename 输出截图文件名。
      */
     private fun ComposeUiTest.captureAgentUiScreenshot(filename: String) {
         val directory = Path.of("build", "reports", "agent-settings-ui")
@@ -181,6 +235,11 @@ private class LoopbackMockAiProvider(
     val baseUrl: String
         get() = "http://127.0.0.1:${server.address.port}/v1"
 
+    /**
+     * 返回包含候选模型清单的 OpenAI 兼容 `/v1/models` 响应。
+     *
+     * @param exchange HTTP 请求上下文。
+     */
     private fun handleModels(exchange: HttpExchange) {
         if (!checkBearer(exchange)) return
         val body = """{"data":[{"id":"deepseek-chat"},{"id":"gpt-4.1"}]}""".encodeToByteArray()
@@ -189,6 +248,11 @@ private class LoopbackMockAiProvider(
         exchange.responseBody.use { it.write(body) }
     }
 
+    /**
+     * 返回包含最小函数调用事件的 SSE 响应以完成工具实测闭环。
+     *
+     * @param exchange HTTP 请求上下文。
+     */
     private fun handleChatCompletions(exchange: HttpExchange) {
         if (!checkBearer(exchange)) return
         val reqText = exchange.requestBody.readBytes().decodeToString()
@@ -205,6 +269,12 @@ private class LoopbackMockAiProvider(
         exchange.responseBody.use { it.write(sse) }
     }
 
+    /**
+     * 校验请求头中的 Bearer Token 是否与预期密钥一致。
+     *
+     * @param exchange HTTP 请求上下文。
+     * @return 校验通过返回 true，否则已写回 401 响应并返回 false。
+     */
     private fun checkBearer(exchange: HttpExchange): Boolean {
         val auth = exchange.requestHeaders.getFirst("Authorization")
         if (auth != "Bearer $expectedBearerToken") {
@@ -216,6 +286,7 @@ private class LoopbackMockAiProvider(
         return true
     }
 
+    /** 关闭模拟回环服务并释放线程池。 */
     override fun close() {
         server.stop(0)
         executor.shutdownNow()

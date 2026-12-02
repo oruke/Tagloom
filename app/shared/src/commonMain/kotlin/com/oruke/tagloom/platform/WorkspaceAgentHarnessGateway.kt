@@ -10,10 +10,12 @@ import com.oruke.tagloom.core.ai.AiRetrievalScope
 import com.oruke.tagloom.core.ai.AiThinkingEffort
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.ObjectRevision
+import kotlinx.serialization.Serializable
 
 /**
  * 表示共享 UI 可消费的一条持久化或无痕内存 Agent 会话条目。
  */
+@Serializable
 data class WorkspaceAgentThreadEntry(
     /** 会话完整载荷。 */
     val thread: AgentThread,
@@ -30,6 +32,7 @@ data class WorkspaceAgentThreadEntry(
 /**
  * 描述单轮内置 Agent 问答或被用户主动停止后的完成结果。
  */
+@Serializable
 data class WorkspaceAgentTurnResult(
     /** 已完成持久化确认（或无痕内存更新）的最新会话条目。 */
     val entry: WorkspaceAgentThreadEntry,
@@ -40,6 +43,7 @@ data class WorkspaceAgentTurnResult(
 /**
  * 描述用户确认采纳修改提案并经单次原子事务提交后的目标笔记与会话更新结果。
  */
+@Serializable
 data class WorkspaceAgentProposalCommitOutcome(
     /** 已标记该提案为 `APPLIED` 并完成确认的最新会话条目。 */
     val entry: WorkspaceAgentThreadEntry,
@@ -115,7 +119,7 @@ interface WorkspaceAgentHarnessGateway {
     suspend fun deleteThread(threadId: ObjectId)
 
     /**
-     * 执行一轮用户提问与受控只读知识库工具循环，完成后单次持久化更新（无痕会话仅更新内存）。
+     * 执行一轮用户提问与受控知识库/联网工具循环，完成后单次持久化更新（无痕会话仅更新内存）。
      *
      * @param threadId 目标会话 ID。
      * @param userPrompt 用户输入文本。
@@ -123,6 +127,7 @@ interface WorkspaceAgentHarnessGateway {
      * @param selectedModelId 本轮选中的模型复合 ID。
      * @param thinkingEffort 本轮选中的思考强度。
      * @param retrievalScope 本轮激活的检索范围。
+     * @param webSearchEnabled 本轮是否开启统一联网搜索工具（默认关闭）。
      * @param onProgress 流式增量内存回调（禁止写盘）。
      * @return 完成或被用户手动停止后的结果。
      */
@@ -133,6 +138,7 @@ interface WorkspaceAgentHarnessGateway {
         selectedModelId: String?,
         thinkingEffort: AiThinkingEffort,
         retrievalScope: AiRetrievalScope,
+        webSearchEnabled: Boolean = false,
         onProgress: (AgentHarnessProgress) -> Unit = {},
     ): WorkspaceAgentTurnResult
 

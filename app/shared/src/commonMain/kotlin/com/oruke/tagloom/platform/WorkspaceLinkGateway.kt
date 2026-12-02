@@ -1,8 +1,10 @@
 package com.oruke.tagloom.platform
 
 import com.oruke.tagloom.core.model.*
+import kotlinx.serialization.Serializable
 
 /** 创建链接时可选的来源文档；包含完整草稿和期望 revision，防止丢失未保存正文。 */
+@Serializable
 data class LinkNoteSource(
     /** 来源笔记稳定身份，包括尚未落盘的草稿身份。 */
     val id: ObjectId,
@@ -15,6 +17,7 @@ data class LinkNoteSource(
 )
 
 /** 链接快捷录入的统一业务请求，不携带界面状态或主密钥。 */
+@Serializable
 data class CreateLinkNoteRequest(
     /** 用户录入的 HTTP(S) 地址。 */
     val url: String,
@@ -31,6 +34,7 @@ data class CreateLinkNoteRequest(
 )
 
 /** 返回同一事务确认的链接、可选来源以及首次补齐的类型目录。 */
+@Serializable
 data class CreateLinkNoteResult(
     /** 创建或复用的链接笔记。 */
     val link: WorkspaceNote,

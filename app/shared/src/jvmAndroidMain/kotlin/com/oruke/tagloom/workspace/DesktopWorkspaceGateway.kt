@@ -35,9 +35,9 @@ import com.oruke.tagloom.sync.http.jvm.ServerRecoveryClient
  */
 class DesktopWorkspaceGateway(
     /** 持有创建、解锁和活动会话生命周期的 Manager。 */
-    private val manager: DesktopWorkspaceManager = DesktopWorkspaceManager(),
+    internal val manager: DesktopWorkspaceManager = DesktopWorkspaceManager(),
     /** 协调本机访问材料与最近工作区登记的生命周期。 */
-    private val localAccessService: DesktopWorkspaceLocalAccessService = DesktopWorkspaceLocalAccessService(),
+    internal val localAccessService: DesktopWorkspaceLocalAccessService = DesktopWorkspaceLocalAccessService(),
     /** 宿主负责选择目录或传输密文备份，共享业务不区分操作系统。 */
     private val documents: WorkspaceDocumentAccess = platformWorkspaceDocuments(),
     /** 服务器连接材料的本机私有目录，测试应注入独立临时位置。 */
@@ -46,6 +46,10 @@ class DesktopWorkspaceGateway(
     private val recoveryClientFactory: (String) -> ServerRecoveryClient = { ServerRecoveryClient(it) },
     /** 流式模型推理与连接探测端口，允许隔离测试注入假实现。 */
     private val agentStreamPort: com.oruke.tagloom.core.ai.AiStreamPort = com.oruke.tagloom.sync.ai.JvmKtorAiStreamPortFactory.create(),
+    /** 统一联网搜索与防 SSRF 公开网页抓取端口，允许隔离测试注入回环实现。 */
+    private val agentWebSearchPort: com.oruke.tagloom.core.ai.AiWebSearchPort = com.oruke.tagloom.sync.ai.JvmKtorAiWebSearchPortFactory.create(),
+    /** 可选语义向量 Embedding 端口，允许隔离测试注入本地回环端点。 */
+    private val agentEmbeddingPort: com.oruke.tagloom.core.ai.AiEmbeddingPort = com.oruke.tagloom.sync.ai.JvmKtorAiStreamPortFactory.createEmbeddingPort(),
 ) : WorkspaceGateway {
     /** 外部写入只通知 UI 重新读取确认点，不通过事件携带明文。 */
     private val externalChangeNotifications = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -65,6 +69,7 @@ class DesktopWorkspaceGateway(
         val session = manager.sessionOrNull() ?: return null.also { externalAgent = null }
         if (externalAgent?.sessionId != session.actorId.value) {
             externalAgent = DesktopAgentWorkspaceService(session) { externalChangeNotifications.tryEmit(Unit) }
+            DesktopSemanticVectorRegistry.register(session.workspaceId, semanticVectorService)
         }
         return externalAgent
     }
@@ -84,8 +89,11 @@ class DesktopWorkspaceGateway(
     /** 只向共享 UI 暴露受控恢复能力。 */
     override val serverRecovery: WorkspaceServerRecoveryGateway get() = serverRecoveryService
 
-    /** 本机私有 Agent 凭据隔离存储，由配置网关与内置 Harness 共用。 */
+    /** 本机私有 Agent 凭据隔离存储，由配置网关、语义向量服务与内置 Harness 共用。 */
     private val agentApiKeyStore = AgentApiKeyStore(recoveryAccessDirectory.resolveSibling("agent-credentials"))
+
+    /** 可选语义向量增量索引与加密余弦近邻召回服务（仅在工作区显式开启 Embedding 时激活）。 */
+    private val semanticVectorService = DesktopSemanticVectorService(agentApiKeyStore, agentEmbeddingPort)
 
     /** 与本机私有凭据隔离存储绑定的 Agent 配置网关。 */
     private val agentConfigService = DesktopAgentConfigGateway(
@@ -103,6 +111,7 @@ class DesktopWorkspaceGateway(
         gateway = this,
         apiKeyStore = agentApiKeyStore,
         streamPort = agentStreamPort,
+        webSearchPort = agentWebSearchPort,
         onThreadCommitted = { externalChangeNotifications.tryEmit(Unit) },
     )
 
@@ -114,7 +123,9 @@ class DesktopWorkspaceGateway(
      *
      * @return 当前已认证会话；工作区锁定时为空。
      */
-    internal fun sessionOrNull(): DesktopWorkspaceSession? = manager.sessionOrNull()
+    internal fun sessionOrNull(): DesktopWorkspaceSession? = manager.sessionOrNull()?.also { session ->
+        DesktopSemanticVectorRegistry.register(session.workspaceId, semanticVectorService)
+    }
 
     /** 链接功能与其他入口共用当前唯一会话，不另开工作区。 */
     override val links: com.oruke.tagloom.platform.WorkspaceLinkGateway = DesktopLinkNoteGateway(this)
@@ -478,6 +489,7 @@ class DesktopWorkspaceGateway(
         agentHarnessService.cancelAndClearSessionState()
         agentConfigService.cancelActiveOperations()
         serverRecoveryService.cancelTransfer()
+        manager.sessionOrNull()?.workspaceId?.let(DesktopSemanticVectorRegistry::unregister)
         manager.lock()
     }
 

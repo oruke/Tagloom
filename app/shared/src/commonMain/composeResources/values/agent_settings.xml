@@ -21,8 +21,10 @@
     <string name="agent_connection_name_label">Connection name</string>
     <string name="agent_connection_base_url_label">Base URL</string>
     <string name="agent_connection_protocol_label">Protocol</string>
-    <string name="agent_protocol_responses">OpenAI Responses (/responses)</string>
-    <string name="agent_protocol_chat_completions">Chat Completions (/chat/completions)</string>
+    <string name="agent_protocol_responses">OpenAI Responses</string>
+    <string name="agent_protocol_chat_completions">OpenAI Compatible</string>
+    <string name="agent_protocol_gemini_native">Gemini Native</string>
+    <string name="agent_protocol_anthropic_messages">Anthropic Native</string>
     <string name="agent_connection_auth_label">Authentication &amp; storage</string>
     <string name="agent_auth_keychain">Device credential store</string>
     <string name="agent_auth_env_var">Desktop env variable</string>
@@ -102,4 +104,130 @@
     <string name="agent_error_network">Could not reach model endpoint. Check Base URL and network connectivity.</string>
     <string name="agent_error_validation">Please check input fields (HTTPS/loopback URL, valid token range, and non-empty IDs).</string>
     <string name="agent_error_generic">Agent configuration operation failed.</string>
+
+    <string name="settings_nav_general">General</string>
+    <string name="settings_nav_ai">AI &amp; Models</string>
+    <string name="settings_nav_sync">Sync &amp; Backup</string>
+    <string name="settings_nav_security">Security</string>
+    <string name="settings_close">Close settings</string>
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_mode_label">Color theme</string>
+    <string name="settings_appearance_description">Stored only on this device and applied immediately on both the unlock screen and workspace.</string>
+    <string name="settings_security_keys_section">Encryption &amp; Keys</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+
+    <string name="agent_tab_providers">Providers &amp; Models</string>
+    <string name="agent_tab_preferences">Agent Preferences</string>
+    <string name="agent_providers_builtin_group">Popular Providers</string>
+    <string name="agent_providers_custom_group">Custom Connections</string>
+    <string name="agent_provider_add_custom">Add custom</string>
+    <string name="agent_provider_custom_title">New Custom Provider</string>
+    <string name="agent_provider_not_configured">Not configured</string>
+    <string name="agent_provider_ready">Ready</string>
+    <string name="agent_provider_reset_url">Reset URL</string>
+    <string name="agent_provider_show_key">Show</string>
+    <string name="agent_provider_hide_key">Hide</string>
+    <string name="agent_provider_remove">Remove</string>
+    <string name="agent_provider_models_title">Models</string>
+    <string name="agent_provider_models_save_first">Save this provider configuration first to fetch remote models or enable suggested ones.</string>
+    <string name="agent_provider_suggested_models">Suggested models (click to add)</string>
+    <string name="agent_provider_fetch_models_action">Fetch models</string>
+    <string name="agent_provider_add_model_action">Add model</string>
+    <string name="agent_provider_model_picker_title">Import remote models</string>
+    <string name="agent_provider_model_search_placeholder">Filter by model ID or name…</string>
+    <string name="agent_provider_model_import_selected">Import selected (%1$d)</string>
+    <string name="agent_provider_model_import_all_empty">No matching models found.</string>
+    <string name="agent_provider_model_already_added">Added</string>
+    <string name="agent_provider_api_key_placeholder">Enter API Key…</string>
+    <string name="agent_provider_base_url_placeholder">https://…</string>
+    <string name="agent_provider_env_placeholder">e.g. GEMINI_API_KEY</string>
+    <string name="agent_provider_model_configure">Configure</string>
+
+    <string name="agent_md_code_plain">Plain text</string>
+    <string name="agent_md_code_copy">Copy</string>
+    <string name="agent_md_code_copied">Copied</string>
+
+    <string name="agent_stage_connecting">Connecting to model…</string>
+    <string name="agent_stage_thinking">Thinking…</string>
+    <string name="agent_stage_tool_preparing">Preparing tool call…</string>
+    <string name="agent_stage_tool_running">Running tools &amp; search…</string>
+    <string name="agent_stage_generating">Generating response…</string>
+    <string name="agent_web_sources_title">Web sources (%1$d)</string>
+
+    <string name="agent_composer_web_search_on">Web search: ON (searches public web &amp; docs)</string>
+    <string name="agent_composer_web_search_off">Web search: OFF (click to enable public web search)</string>
+    <string name="agent_composer_web_search_chat_only">Web search requires a tool-capable model</string>
+
+    <string name="agent_pref_general_knowledge_title">Allow model general knowledge</string>
+    <string name="agent_pref_general_knowledge_on_desc">On by default: notes first with verified citations; model general knowledge supplements uncovered topics with clear attribution.</string>
+    <string name="agent_pref_general_knowledge_off_desc">Strict notes-only mode: answers strictly from attached or retrieved workspace notes without external model knowledge.</string>
+
+    <string name="agent_pref_web_search_section">Web Search Provider</string>
+    <string name="agent_pref_web_search_desc">Toggle 🌐 in chat to enable web search. Works out of the box with built-in keyless search or optional Tavily, Brave, and SearXNG.</string>
+    <string name="agent_pref_web_search_provider_label">Search engine</string>
+    <string name="agent_pref_web_provider_free">Built-in Free</string>
+    <string name="agent_pref_web_provider_tavily">Tavily</string>
+    <string name="agent_pref_web_provider_brave">Brave</string>
+    <string name="agent_pref_web_provider_searxng">SearXNG</string>
+    <string name="agent_pref_web_search_base_url_label">SearXNG Base URL</string>
+    <string name="agent_pref_web_search_base_url_placeholder">https://search.example.com</string>
+    <string name="agent_pref_web_search_api_key_label">Search API Key (stored only in local secure keychain)</string>
+    <string name="agent_pref_web_search_api_key_saved">Key saved securely (leave blank to keep)</string>
+    <string name="agent_pref_web_search_api_key_save">Save search config</string>
+    <string name="agent_pref_web_search_api_key_clear">Clear key</string>
+
+    <string name="memory_center_title">Memory Center</string>
+    <string name="memory_center_system_badge">Agent Long-Term Memory · Protected</string>
+    <string name="memory_center_search_placeholder">Search memory title, content, or key…</string>
+    <string name="memory_center_empty">No matching agent memories</string>
+    <string name="memory_center_filter_all">All</string>
+    <string name="memory_center_status_active">Active</string>
+    <string name="memory_center_status_outdated">Outdated</string>
+    <string name="memory_center_status_superseded">Superseded</string>
+    <string name="memory_center_tier_core">Core</string>
+    <string name="memory_center_tier_regular">Regular</string>
+    <string name="memory_center_tier_ephemeral">Ephemeral</string>
+    <string name="memory_center_organize_button">✦ Curate &amp; Dedupe</string>
+    <string name="memory_center_organize_prompt">Please call memory_bootstrap to inspect all my active memories, identify duplicates, conflicts, or outdated items, summarize your plan, and consolidate or mark outdated memories as appropriate.</string>
+
+    <string name="agent_pref_memory_section">Memory Center &amp; Semantic Vector Search</string>
+    <string name="agent_pref_memory_auto_inject_title">Auto-inject Core memories into new chats</string>
+    <string name="agent_pref_memory_auto_inject_desc">On by default: injects active Core memories into built-in Agent system context (strictly skipping LOCKED notes).</string>
+    <string name="agent_pref_memory_direct_write_title">Allow built-in Agent direct memory writes</string>
+    <string name="agent_pref_memory_direct_write_desc">On by default: memory_remember and memory_forget commit directly in non-incognito threads while regular note edits keep in-place Diff review.</string>
+    <string name="agent_pref_embedding_enable_title">Enable optional Embedding hybrid vector search</string>
+    <string name="agent_pref_embedding_enable_desc">Builds a rebuildable encrypted SQLite vector index strictly for ALLOW notes, fusing vector &amp; FTS5 via RRF; falls back seamlessly when disabled.</string>
+    <string name="agent_pref_embedding_connection_label">Embedding connection</string>
+    <string name="agent_pref_embedding_connection_none">No connection selected</string>
+    <string name="agent_pref_embedding_model_label">Embedding model ID</string>
+    <string name="agent_pref_embedding_model_placeholder">e.g. text-embedding-3-small / nomic-embed-text</string>
+    <string name="agent_pref_embedding_dim_label">Dimensions (optional)</string>
+    <string name="agent_pref_embedding_save">Save vector search config</string>
+
+    <string name="settings_nav_external_access">External Access &amp; Daemon</string>
+    <string name="daemon_status_section">Persistent Memory Host (tagloom-daemon)</string>
+    <string name="daemon_status_running">Running · PID %1$d · Streamable HTTP MCP ready</string>
+    <string name="daemon_status_mcp_url">MCP endpoint URL</string>
+    <string name="daemon_status_copy">Copy</string>
+    <string name="daemon_status_copied">Copied</string>
+    <string name="daemon_tokens_section">External Agent Persistent Tokens</string>
+    <string name="daemon_tokens_desc">Issue revocable long-lived tokens for Claude Code, Codex, Antigravity, OpenCode, or remote SSH boxes. Only DPAPI-protected SHA-256 digests are stored on disk.</string>
+    <string name="daemon_token_label">Agent label</string>
+    <string name="daemon_token_label_placeholder">e.g. claude-code-win / codex-ssh</string>
+    <string name="daemon_token_scopes_label">Memory scope allow-list (optional, comma-separated; blank = all scopes)</string>
+    <string name="daemon_token_direct_write_title">Trusted direct write (memories &amp; ALLOW notes)</string>
+    <string name="daemon_token_direct_write_desc">Commits writes immediately with Change history and encrypted audit; LOCKED/REFERENCE_ONLY remain blocked and delete/export keep second confirmation.</string>
+    <string name="daemon_token_issue_button">Issue persistent token</string>
+    <string name="daemon_token_created_banner">New token issued (shown once — copy it now):</string>
+    <string name="daemon_token_copy_mcp_json">Copy MCP JSON snippet</string>
+    <string name="daemon_token_empty">No external agent tokens issued yet</string>
+    <string name="daemon_token_revoke">Revoke</string>
+    <string name="daemon_network_section">Remote Proxy Hosts &amp; Background Sync</string>
+    <string name="daemon_allowed_hosts_label">Trusted reverse proxy / Tailscale hosts (comma-separated)</string>
+    <string name="daemon_allowed_hosts_placeholder">e.g. memory.my-tailnet.ts.net</string>
+    <string name="daemon_sync_interval_label">Background encrypted sync interval (seconds, 0 = paused)</string>
+    <string name="daemon_save_network_button">Save daemon config</string>
+    <string name="daemon_saved_notice">Configuration saved (host allow-list and sync interval apply immediately; port changes take effect on daemon restart).</string>
 </resources>

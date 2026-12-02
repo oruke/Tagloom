@@ -14,6 +14,12 @@ enum class AiProtocolKind {
 
     /** OpenAI Chat Completions API（`/chat/completions` 兼容端点 SSE 流）。 */
     OPENAI_CHAT_COMPLETIONS,
+
+    /** Google Gemini 原生协议（`/models/{model}:streamGenerateContent?alt=sse` 与 `x-goog-api-key` 头认证）。 */
+    GEMINI_NATIVE,
+
+    /** Anthropic Claude Messages 原生协议（`/messages` 与 `x-api-key` / `anthropic-version` 头认证）。 */
+    ANTHROPIC_MESSAGES,
 }
 
 /**
@@ -182,6 +188,35 @@ data class AiModelConfig(
 }
 
 /**
+ * 描述工作区可选语义向量（Embedding）模型配置，复用已配置的 Provider 连接与本机隔离凭据体系。
+ */
+@Serializable
+data class AiEmbeddingConfig(
+    /** 是否启用加密 SQLite 派生向量索引与混合检索。 */
+    val enabled: Boolean = false,
+    /** 关联的 Provider 连接 ID（对应 [AiProviderConnection.connectionId]，支持 OpenAI 兼容、Gemini 或本机 Ollama）。 */
+    val connectionId: String? = null,
+    /** Embedding 模型标识符（如 `text-embedding-3-small`、`text-embedding-004`、`nomic-embed-text`）。 */
+    val modelId: String? = null,
+    /** 可选显式输出向量维度（为空时由模型端点默认决定；合法范围 `64..4096`）。 */
+    val dimensions: Int? = null,
+) {
+    /**
+     * 判断当前配置是否已完整就绪可供向量化调用。
+     *
+     * @return 开启且同时指定连接 ID 与模型 ID 时为真。
+     */
+    fun isReady(): Boolean = enabled && !connectionId.isNullOrBlank() && !modelId.isNullOrBlank()
+
+    /**
+     * 生成绑定连接、模型与维度的稳定指纹，用于在模型变更时自动触发向量派生表重建。
+     *
+     * @return 模型指纹文本。
+     */
+    fun modelFingerprint(): String = "${connectionId.orEmpty().trim()}::${modelId.orEmpty().trim()}::${dimensions ?: 0}"
+}
+
+/**
  * 描述工作区共享的 Agent 默认运行偏好、单轮检索护栏与 80% 自动上下文压缩参数。
  */
 @Serializable
@@ -204,6 +239,20 @@ data class AiAgentPreferences(
     val autoCompactPercent: Int = DEFAULT_AUTO_COMPACT_PERCENT,
     /** 自动压缩后强制逐字保留的近期对话窗口百分比，默认 `16`（合法范围 `8..40`）。 */
     val retainPercent: Int = DEFAULT_RETAIN_PERCENT,
+    /** 是否允许在笔记未覆盖时结合模型自身通用知识补充作答（默认开启，并区分来源；关闭即严格仅限笔记模式）。 */
+    val allowGeneralKnowledge: Boolean = true,
+    /** Agent 开启联网工具时使用的搜索引擎提供商（默认免 Key 内置搜索）。 */
+    val webSearchProvider: AiWebSearchProviderKind = AiWebSearchProviderKind.BUILTIN_FREE,
+    /** 自建搜索实例（如 SearXNG）的 Base URL；官方 SaaS 引擎可为空。 */
+    val webSearchBaseUrl: String? = null,
+    /** 单次联网搜索返回的最大结果条数（合法范围 `1..10`）。 */
+    val webSearchMaxResults: Int = DEFAULT_WEB_SEARCH_MAX_RESULTS,
+    /** 内置 Agent 会话开启时是否自动将有效的「核心常驻」记忆注入系统上下文（默认开启）。 */
+    val autoInjectCoreMemories: Boolean = true,
+    /** 是否允许内置 Agent 在非无痕会话中通过 `memory_remember` / `memory_forget` 免 Diff 直接落盘记忆（默认开启）。 */
+    val allowDirectMemoryWrite: Boolean = true,
+    /** 可选语义向量模型配置，开启后为 `ALLOW` 笔记维护可重建加密 SQLite 向量索引并接入混合检索。 */
+    val embedding: AiEmbeddingConfig = AiEmbeddingConfig(),
 ) {
     /**
      * 将当前偏好中的单轮读取护栏转换为领域层 [AiContextBudget]。
@@ -234,6 +283,9 @@ data class AiAgentPreferences(
 
         /** 默认自动压缩保留近期窗口百分比（16%）。 */
         const val DEFAULT_RETAIN_PERCENT: Int = 16
+
+        /** 默认单次联网搜索返回结果条数。 */
+        const val DEFAULT_WEB_SEARCH_MAX_RESULTS: Int = 5
     }
 }
 

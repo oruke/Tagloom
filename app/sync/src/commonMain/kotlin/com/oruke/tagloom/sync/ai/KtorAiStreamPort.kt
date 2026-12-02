@@ -54,7 +54,8 @@ import kotlin.time.TimeSource
 /**
  * 基于 Ktor 实现的可取消流式模型推理、连接校验、模型拉取与工具调用实测适配器。
  *
- * 严格按连接配置的 [AiProtocolKind] 路由到 `/chat/completions` 或 `/responses`，
+ * 严格按连接配置的 [AiProtocolKind] 路由到 `/chat/completions`、`/responses`、
+ * Gemini 原生 `streamGenerateContent?alt=sse` 或 Anthropic `/messages`，
  * 不自动跟随重定向，不在异常中附带密钥、请求头、URL 或响应体，并支持在工作区锁定时一键中止在途流。
  *
  * @param httpClient 已配置关闭重定向与 `HttpTimeout` 插件的 Ktor 客户端。
@@ -76,10 +77,14 @@ class KtorAiStreamPort(
         val endpoint = when (request.connection.protocol) {
             AiProtocolKind.OPENAI_CHAT_COMPLETIONS -> "$baseUrl/chat/completions"
             AiProtocolKind.OPENAI_RESPONSES -> "$baseUrl/responses"
+            AiProtocolKind.GEMINI_NATIVE -> GeminiNativeCodec.streamEndpoint(baseUrl, request.modelId)
+            AiProtocolKind.ANTHROPIC_MESSAGES -> AnthropicMessagesCodec.streamEndpoint(baseUrl)
         }
         val bodyJson = when (request.connection.protocol) {
             AiProtocolKind.OPENAI_CHAT_COMPLETIONS -> OpenAiChatCompletionsCodec.encodeRequest(request)
             AiProtocolKind.OPENAI_RESPONSES -> OpenAiResponsesCodec.encodeRequest(request)
+            AiProtocolKind.GEMINI_NATIVE -> GeminiNativeCodec.encodeRequest(request)
+            AiProtocolKind.ANTHROPIC_MESSAGES -> AnthropicMessagesCodec.encodeRequest(request)
         }
 
         withTrackedJob {
@@ -102,6 +107,22 @@ class KtorAiStreamPort(
 
                         AiProtocolKind.OPENAI_RESPONSES -> {
                             val accumulator = OpenAiResponsesStreamAccumulator()
+                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
+                                accumulator.onFrame(frame).forEach { event -> emit(event) }
+                            }
+                            accumulator.finishIfNeeded().forEach { event -> emit(event) }
+                        }
+
+                        AiProtocolKind.GEMINI_NATIVE -> {
+                            val accumulator = GeminiNativeStreamAccumulator()
+                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
+                                accumulator.onDataFrame(frame.data).forEach { event -> emit(event) }
+                            }
+                            accumulator.finish().forEach { event -> emit(event) }
+                        }
+
+                        AiProtocolKind.ANTHROPIC_MESSAGES -> {
+                            val accumulator = AnthropicMessagesStreamAccumulator()
                             SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
                                 accumulator.onFrame(frame).forEach { event -> emit(event) }
                             }
@@ -154,7 +175,7 @@ class KtorAiStreamPort(
     }
 
     /**
-     * 从 Provider `/models` 端点拉取候选模型列表并自动推断推荐上下文窗口。
+     * 从 Provider 模型目录端点拉取候选模型列表并自动推断推荐上下文窗口。
      *
      * @param connection 目标连接配置。
      * @param resolvedApiKey 当前会话内存解析的密钥。
@@ -165,8 +186,16 @@ class KtorAiStreamPort(
         resolvedApiKey: String?,
     ): List<AiRemoteModelInfo> = withTrackedJob {
         val baseUrl = validateAndNormalizeBaseUrl(connection, resolvedApiKey)
+        val endpoint = when (connection.protocol) {
+            AiProtocolKind.OPENAI_CHAT_COMPLETIONS,
+            AiProtocolKind.OPENAI_RESPONSES,
+            -> "$baseUrl/models"
+
+            AiProtocolKind.GEMINI_NATIVE -> GeminiNativeCodec.modelsEndpoint(baseUrl)
+            AiProtocolKind.ANTHROPIC_MESSAGES -> AnthropicMessagesCodec.modelsEndpoint(baseUrl)
+        }
         val rawBody = try {
-            httpClient.prepareGet("$baseUrl/models") {
+            httpClient.prepareGet(endpoint) {
                 applyConnectionConfig(connection, resolvedApiKey, streaming = false)
                 header(HttpHeaders.Accept, "application/json")
             }.execute { response ->
@@ -183,13 +212,29 @@ class KtorAiStreamPort(
             throw AiProviderException(AiErrorKind.NETWORK, diagnosticCode = "models_network_failed")
         }
 
+        when (connection.protocol) {
+            AiProtocolKind.GEMINI_NATIVE -> GeminiNativeCodec.parseModelsResponse(rawBody)
+            AiProtocolKind.ANTHROPIC_MESSAGES -> AnthropicMessagesCodec.parseModelsResponse(rawBody)
+            AiProtocolKind.OPENAI_CHAT_COMPLETIONS,
+            AiProtocolKind.OPENAI_RESPONSES,
+            -> parseOpenAiModelsResponse(rawBody)
+        }
+    }
+
+    /**
+     * 解析 OpenAI 协议族 `/models` 返回的 `data[]` 目录。
+     *
+     * @param rawBody 远端 JSON 响应正文。
+     * @return 按 `modelId` 稳定排序的模型元数据列表。
+     */
+    private fun parseOpenAiModelsResponse(rawBody: String): List<AiRemoteModelInfo> {
         val root = try {
             CanonicalJson.format.parseToJsonElement(rawBody).jsonObject
         } catch (_: Throwable) {
             throw AiProviderException(AiErrorKind.PROTOCOL, diagnosticCode = "models_invalid_json")
         }
         val items = (root["data"] as? JsonArray).orEmpty()
-        items.mapNotNull { element ->
+        return items.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return@mapNotNull null
@@ -301,7 +346,10 @@ class KtorAiStreamPort(
     }
 
     /**
-     * 为单次请求注入超时、可选 Bearer 密钥与经过清洗的非敏感自定义请求头。
+     * 为单次请求注入超时、协议专属认证头与经过清洗的非敏感自定义请求头。
+     *
+     * Gemini 原生端点只使用 `x-goog-api-key` 请求头，Anthropic 原生端点使用 `x-api-key` 与
+     * `anthropic-version`，OpenAI 协议族使用 `Authorization: Bearer`，严禁通过 URL 查询参数传递密钥。
      *
      * @param connection 连接配置。
      * @param resolvedApiKey 当前会话内存密钥。
@@ -318,14 +366,23 @@ class KtorAiStreamPort(
             socketTimeoutMillis = socketMillis
             requestTimeoutMillis = if (streaming) socketMillis * 6L else socketMillis
         }
+        if (connection.protocol == AiProtocolKind.ANTHROPIC_MESSAGES) {
+            header("anthropic-version", AnthropicMessagesCodec.ANTHROPIC_VERSION)
+        }
         if (connection.authMode != AiAuthMode.NONE) {
             val token = resolvedApiKey?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw AiProviderException(AiErrorKind.UNAUTHORIZED, diagnosticCode = "missing_api_key")
-            bearerAuth(token)
+            when (connection.protocol) {
+                AiProtocolKind.GEMINI_NATIVE -> header("x-goog-api-key", token)
+                AiProtocolKind.ANTHROPIC_MESSAGES -> header("x-api-key", token)
+                AiProtocolKind.OPENAI_RESPONSES,
+                AiProtocolKind.OPENAI_CHAT_COMPLETIONS,
+                -> bearerAuth(token)
+            }
         }
         connection.customHeaders.forEach { (name, value) ->
             val trimmedName = name.trim()
-            if (trimmedName.isNotEmpty() && trimmedName.lowercase() != "authorization") {
+            if (trimmedName.isNotEmpty() && trimmedName.lowercase() !in RESERVED_AUTH_HEADERS) {
                 header(trimmedName, value)
             }
         }
@@ -404,5 +461,8 @@ class KtorAiStreamPort(
 
         /** 允许使用明文 HTTP 本地通信的字面回环主机集合。 */
         val LOOPBACK_HOSTS: Set<String> = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+
+        /** 禁止通过 `customHeaders` 注入的认证头集合。 */
+        val RESERVED_AUTH_HEADERS: Set<String> = setOf("authorization", "x-goog-api-key", "x-api-key")
     }
 }

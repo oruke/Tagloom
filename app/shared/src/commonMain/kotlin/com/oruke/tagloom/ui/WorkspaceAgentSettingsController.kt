@@ -292,12 +292,28 @@ internal class WorkspaceAgentSettingsController(
     }
 
     /**
-     * 保存自动上下文压缩水位（默认 `80% / 16%`）与单轮运行护栏偏好。
+     * 保存自动上下文压缩水位（默认 `80% / 16%`）、知识来源模式、联网搜索引擎与单轮运行护栏偏好。
      *
      * @param preferences 待保存的偏好对象。
      */
     suspend fun savePreferences(preferences: AiAgentPreferences) = runConfigMutation(successCode = "preferences_saved") { gateway, marker ->
         val updated = gateway.savePreferences(preferences)
+        if (workspace.workspaceSessionMarker === marker) {
+            snapshot = updated
+        }
+    }
+
+    /**
+     * 在本机系统凭据库中保存或清除联网搜索 API Key（Tavily / Brave / SearXNG）。
+     *
+     * @param newApiKeyInput 新输入的 API Key；当 [clearSaved] 为真时忽略。
+     * @param clearSaved 是否清除已保存密钥。
+     */
+    suspend fun saveWebSearchApiKey(
+        newApiKeyInput: String,
+        clearSaved: Boolean = false,
+    ) = runConfigMutation(successCode = "preferences_saved") { gateway, marker ->
+        val updated = gateway.saveWebSearchApiKey(newApiKeyInput, clearSaved)
         if (workspace.workspaceSessionMarker === marker) {
             snapshot = updated
         }
