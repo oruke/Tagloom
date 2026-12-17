@@ -318,7 +318,7 @@ private fun blockVerticalAlignment(block: Block): Alignment.Vertical = Alignment
  * @return 标题和代码使用更大下间距。
  */
 internal fun blockBottomSpacing(block: Block) = when {
-    block.content is DatabaseBlockContent || block.content is BaseTableBlockContent || block.content == TabsBlockContent -> 16.dp
+    block.content is DatabaseBlockContent || block.content is BaseTableBlockContent || block.content == TabsBlockContent || block.type == BlockTypes.CALLOUT -> 16.dp
     block.content is HeadingBlockContent -> when ((block.content as HeadingBlockContent).level) {
         1 -> 6.dp
         2 -> 4.dp
@@ -338,7 +338,7 @@ internal fun blockBottomSpacing(block: Block) = when {
  * @return 标题和结构化块的上间距，普通正文为零。
  */
 internal fun blockTopSpacing(block: Block) = when {
-    block.content is DatabaseBlockContent || block.content is BaseTableBlockContent || block.content == TabsBlockContent -> 8.dp
+    block.content is DatabaseBlockContent || block.content is BaseTableBlockContent || block.content == TabsBlockContent || block.type == BlockTypes.CALLOUT -> 8.dp
     block.content is HeadingBlockContent -> when ((block.content as HeadingBlockContent).level) {
         1 -> 20.dp
         2 -> 16.dp

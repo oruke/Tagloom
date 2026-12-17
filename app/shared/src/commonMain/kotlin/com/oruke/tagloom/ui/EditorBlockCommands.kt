@@ -44,6 +44,9 @@ import tagloom.app.shared.generated.resources.editor_block_command_heading_two_l
 import tagloom.app.shared.generated.resources.editor_block_command_numbered_list_description
 import tagloom.app.shared.generated.resources.editor_block_command_numbered_list_keywords
 import tagloom.app.shared.generated.resources.editor_block_command_numbered_list_label
+import tagloom.app.shared.generated.resources.editor_block_command_callout_description
+import tagloom.app.shared.generated.resources.editor_block_command_callout_keywords
+import tagloom.app.shared.generated.resources.editor_block_command_callout_label
 import tagloom.app.shared.generated.resources.editor_block_command_quote_description
 import tagloom.app.shared.generated.resources.editor_block_command_quote_keywords
 import tagloom.app.shared.generated.resources.editor_block_command_quote_label
@@ -139,6 +142,14 @@ internal val EditorBlockCommands: List<EditorBlockCommand> = listOf(
         "“",
     ),
     EditorBlockCommand(
+        EditorBlockType.CALLOUT,
+        Res.string.editor_block_command_callout_label,
+        Res.string.editor_block_command_callout_description,
+        Res.string.editor_block_command_callout_keywords,
+        "✦",
+        convertible = false,
+    ),
+    EditorBlockCommand(
         EditorBlockType.CODE,
         Res.string.editor_block_command_code_label,
         Res.string.editor_block_command_code_description,
@@ -176,6 +187,62 @@ internal val EditorBlockCommands: List<EditorBlockCommand> = listOf(
         "▤",
         convertible = false,
     ),
+    EditorBlockCommand(
+        EditorBlockType.COLUMNS,
+        Res.string.editor_block_command_columns_label,
+        Res.string.editor_block_command_columns_description,
+        Res.string.editor_block_command_columns_keywords,
+        "▥",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.DIAGRAM,
+        Res.string.editor_block_command_diagram_label,
+        Res.string.editor_block_command_diagram_description,
+        Res.string.editor_block_command_diagram_keywords,
+        "◇",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.MATH,
+        Res.string.editor_block_command_math_label,
+        Res.string.editor_block_command_math_description,
+        Res.string.editor_block_command_math_keywords,
+        "∑",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.CODE_DIFF,
+        Res.string.editor_block_command_code_diff_label,
+        Res.string.editor_block_command_code_diff_description,
+        Res.string.editor_block_command_code_diff_keywords,
+        "±",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.IMAGE,
+        Res.string.editor_block_command_image_label,
+        Res.string.editor_block_command_image_description,
+        Res.string.editor_block_command_image_keywords,
+        "▣",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.FILE,
+        Res.string.editor_block_command_file_label,
+        Res.string.editor_block_command_file_description,
+        Res.string.editor_block_command_file_keywords,
+        "📎",
+        convertible = false,
+    ),
+    EditorBlockCommand(
+        EditorBlockType.NOTE_EMBED,
+        Res.string.editor_block_command_embed_label,
+        Res.string.editor_block_command_embed_description,
+        Res.string.editor_block_command_embed_keywords,
+        "↗",
+        convertible = false,
+    ),
 )
 
 /**
@@ -191,11 +258,14 @@ internal fun filterEditorBlockCommands(
     databaseAvailable: Boolean,
 ): List<EditorBlockCommand> {
     val normalized = query.trim().lowercase()
+    val attachmentsAvailable = LocalWorkspaceAttachments.current != null
     val availableCommands = (if (databaseAvailable) {
         EditorBlockCommands
     } else {
         EditorBlockCommands.filterNot { command -> command.type == EditorBlockType.DATABASE }
-    }).filterNot { it.captureLink && LocalWorkspaceLinks.current?.available != true }
+    })
+        .filterNot { it.captureLink && LocalWorkspaceLinks.current?.available != true }
+        .filterNot { !attachmentsAvailable && (it.type == EditorBlockType.IMAGE || it.type == EditorBlockType.FILE) }
     if (normalized.isEmpty()) {
         return availableCommands
     }

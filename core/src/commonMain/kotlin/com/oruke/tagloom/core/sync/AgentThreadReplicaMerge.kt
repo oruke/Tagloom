@@ -1,5 +1,6 @@
 package com.oruke.tagloom.core.sync
 
+import com.oruke.tagloom.core.ai.AgentAutoAppliedChange
 import com.oruke.tagloom.core.ai.AgentCompactionItem
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentMutationProposal
@@ -33,13 +34,16 @@ internal object AgentThreadReplicaMerge {
         "createdAt",
         "lastMessageAt",
         "archived",
+        "boundNoteId",
         "selectedModelId",
         "thinkingEffort",
         "retrievalScope",
+        "writeMode",
         "webSearchEnabled",
         "activeContextRefs",
         "messages",
         "proposals",
+        "autoAppliedChanges",
         "compactions",
         "activeCompactionId",
         "cumulativeUsage",
@@ -95,6 +99,13 @@ internal object AgentThreadReplicaMerge {
             validMessageIds = mergedMessageIds,
             winner = winner,
         )
+        val mergedAutoAppliedChanges = mergeAutoAppliedChanges(
+            base = base.autoAppliedChanges,
+            local = local.autoAppliedChanges,
+            remote = remote.autoAppliedChanges,
+            validMessageIds = mergedMessageIds,
+            winner = winner,
+        )
         val mergedCompactions = mergeCompactions(
             base = base.compactions,
             local = local.compactions,
@@ -130,13 +141,16 @@ internal object AgentThreadReplicaMerge {
             createdAt = minTimestamp(local.createdAt, remote.createdAt),
             lastMessageAt = mergedLastMessageAt,
             archived = mergeScalarField("archived", base.archived, local.archived, remote.archived),
+            boundNoteId = mergeScalarField("boundNoteId", base.boundNoteId, local.boundNoteId, remote.boundNoteId),
             selectedModelId = mergeScalarField("selectedModelId", base.selectedModelId, local.selectedModelId, remote.selectedModelId),
             thinkingEffort = mergeScalarField("thinkingEffort", base.thinkingEffort, local.thinkingEffort, remote.thinkingEffort),
             retrievalScope = mergeScalarField("retrievalScope", base.retrievalScope, local.retrievalScope, remote.retrievalScope),
+            writeMode = mergeScalarField("writeMode", base.writeMode, local.writeMode, remote.writeMode),
             webSearchEnabled = mergeScalarField("webSearchEnabled", base.webSearchEnabled, local.webSearchEnabled, remote.webSearchEnabled),
             activeContextRefs = mergedActiveRefs,
             messages = mergedMessages,
             proposals = mergedProposals,
+            autoAppliedChanges = mergedAutoAppliedChanges,
             compactions = mergedCompactions,
             activeCompactionId = mergedActiveCompactionId,
             latestContextBreakdown = mergedBreakdown,
@@ -286,6 +300,40 @@ internal object AgentThreadReplicaMerge {
             items = mergedItems,
             updatedAt = maxTimestamp(local.updatedAt, remote.updatedAt),
         )
+    }
+
+    /**
+     * 按稳定 ID 三方合并自动直写变更记录，`undone` 标志单调取并集并过滤悬空消息引用。
+     *
+     * @param base 基线自动直写记录列表。
+     * @param local 本地自动直写记录列表。
+     * @param remote 远端自动直写记录列表。
+     * @param validMessageIds 合并后有效的助手消息 ID 集合。
+     * @param winner 并发平局胜者。
+     * @return 保序且满足协议不变量的自动直写记录列表。
+     */
+    private fun mergeAutoAppliedChanges(
+        base: List<AgentAutoAppliedChange>,
+        local: List<AgentAutoAppliedChange>,
+        remote: List<AgentAutoAppliedChange>,
+        validMessageIds: Set<String>,
+        winner: MergeSide,
+    ): List<AgentAutoAppliedChange> {
+        val baseMap = base.associateBy(AgentAutoAppliedChange::id)
+        val localMap = local.associateBy(AgentAutoAppliedChange::id)
+        val remoteMap = remote.associateBy(AgentAutoAppliedChange::id)
+        val retainedIds = (baseMap.keys + localMap.keys + remoteMap.keys).filter { id ->
+            ThreeWayValueMerge.merge(id in baseMap, id in localMap, id in remoteMap).value
+        }
+        return retainedIds.map { id ->
+            val picked = chooseMember(baseMap[id], localMap[id], remoteMap[id], winner)
+            val undone = (localMap[id]?.undone == true) || (remoteMap[id]?.undone == true)
+            picked.copy(undone = undone)
+        }.filter { it.messageId in validMessageIds }
+            .sortedWith { left, right ->
+                val timeCmp = compareTimestamps(left.createdAt, right.createdAt)
+                if (timeCmp != 0) timeCmp else left.id.compareTo(right.id)
+            }
     }
 
     /**

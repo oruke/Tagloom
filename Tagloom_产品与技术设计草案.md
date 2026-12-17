@@ -509,6 +509,41 @@ tabs          容器 Block，直接活动子节点仅可为 tab
 - 删除 `tab` 时默认执行“解包保留内容”：只移除 `tab` 块本身，其子 Block 提升为 `tabs` 所在层级（通常为 Note 顶层）并重新生成 `orderKey`；若 `tabs` 已无 `tab` 子节点，则 `tabs` 容器一并删除。只有用户明确选择“连同内容删除”时才级联生成子 Block 的 tombstone。
 - 首版“添加到 Tab”只支持在同一 Note 内移动 Block；跨 Note 的复用后续通过 note-reference / view-reference 引用实现（view-reference 指 Database View，见第 14.2 节），移动 / 复用不得隐式复制内容，也不允许一个 Block 拥有多个 parent。用户显式把表格复制为副本时允许复制，但必须重新生成 Block / Row / Column / 局部选项 ID，不能与源表格共享身份。
 
+## 7.5 Callout 提示卡片容器 Block（ADR-023）
+
+`callout` 是 Note 内的原生结构化提示卡片容器 Block，用于无损承载带语义色调（`info` / `tip` / `warning` / `danger`）、可选富文本标题以及多段嵌套子块（段落、列表、待办、代码块、表格等）的重点提示与风险说明，避免借助 Markdown `> - ...` 强行拼装导致块拆裂或列表退化。结构如下：
+
+```text
+callout       容器 Block（_contentType = "callout", tone, title: RichText）
+├── paragraph
+├── bulleted-list
+├── code
+└── ...       任意普通子块（禁止直接包含 tab；子块通过 parentId 归属 callout）
+```
+
+约束：
+
+- `callout` 的 `content` 使用 `CalloutBlockContent(tone, title)`，`_contentType` 为 `"callout"`；合法 `tone` 为 `info`、`tip`、`warning`、`danger`（默认 `info`），`title` 使用规范化 `RichText`。
+- `callout` 通过标准 `parentId` / `orderKey` 挂载子块，可放置于 Note 顶层或 `tab` 内部；其直接活动子节点不得为 `tab`。
+- 替换或移除 `callout` 容器时按整棵子树语义处理（移除时级联生成子块 tombstone，或由用户在编辑器中显式转为普通块解包保留内容）。
+- Markdown 导出采用标准 Callout 扩展语法（`> [!tip] 标题` 后接 `> ` 前缀子块）；Markdown 导入支持解析 `> [!info|tip|warning|danger]` 及其内部列表/段落，但 AI 写入通道直接生成原生 `callout` Block JSON，不经 Markdown 中转。
+
+## 7.6 高阶技术块、多栏布局、通用折叠与引用嵌入（ADR-024）
+
+在保持协议紧凑正交的前提下，ADR-024 补齐四类高语义技术/排版 Block、行内数学 Mark，并将「折叠」与「目录」下沉为不膨胀协议的通用编辑器能力：
+
+1. **图表块 `diagram`**：`DiagramBlockContent(engine = "mermaid", source, caption: RichText = RichText())`，`_contentType = "diagram"`，叶子块；`engine` 首版固定 `"mermaid"`（未知引擎只读降级展示源码），通过纯 KMP Compose 离线解析与矢量渲染引擎覆盖 `flowchart/graph`、`sequenceDiagram`、`stateDiagram-v2`、`classDiagram`、`erDiagram`、`pie`、`mindmap` 七类常用图表，冷门或语法错误内容优雅回退为源码与行号提示。Markdown 双向映射 ```` ```mermaid ```` 代码围栏。
+2. **公式块 `math` 与行内 `math` Mark**：`MathBlockContent(expression: String, caption: RichText = RichText())`，`_contentType = "math"`，叶子块；同步新增 `InlineMarkTypes.MATH = "math"` 与块级公式形成对称（类比行内 `code` Mark 与块级 `code` Block）。纯 KMP Compose 数学排版引擎原生渲染分式、根号、上下标、大型运算符（求和/积分/乘积/极限）、矩阵/分段函数、伸缩括号、希腊字母与数学字体；Markdown 双向映射 `$$...$$` 与无边界空格的 `$...$`（避免货币符号如 `\$100` 误判）。
+3. **多栏布局容器 `columns` / `column`**：`ColumnsBlockContent`（`_contentType = "columns"`）与 `ColumnBlockContent(weight: Float = 1.0f)`（`_contentType = "column"`）。严格对称 `tabs`/`tab`：`columns` 直接活动子节点必须为 2–4 个 `column`，`column` 必须位于活动 `columns` 下；禁止 `columns` 嵌套 `columns` 及直接放进 `callout`；`weight` 限定在 `[0.2, 5.0]`。宽屏（`>= 640dp`）按权重并排且支持拖拽分隔线调节比例，窄屏（`< 640dp`）自动垂直堆叠为单列。
+4. **代码对比块 `code-diff`**：`CodeDiffBlockContent(language: String? = null, before: String, after: String, beforeLabel: String? = null, afterLabel: String? = null)`，`_contentType = "code-diff"`，叶子块；宽屏默认 Split 双栏且支持切 Unified 单栏，窄屏（`< 640dp`）自动退化为 Unified 逐行红绿对比；支持编辑双源文本与一键复制新代码；Markdown 双向映射 ```` ```diff ```` 围栏。
+5. **通用折叠（不新增 `toggle` Block）与实时扫描大纲（不新增 `toc` Block）**：
+   - Heading（`H1–H6`）按标题层级自动折叠后续至同级或更高级标题前的兄弟块；有子块的 `callout`、列表、待办可收起子树；`code`、`code-diff`、`base-table`、`diagram` 支持单块收起为单行摘要。
+   - 日常手动展开/折叠严格归属本地 UI 状态，不修改快照 revision；需表达「默认收起」语义时通过可选 `Block.attributes["defaultCollapsed"] = true` 持久化。
+   - 编辑器实时扫描当前 `Note.blocks` 中的 `heading` 渲染悬浮刻度大纲条（支持 Hover/点击展开、钉住/取消钉住、滚动高亮、一键折叠/展开各级标题及窄屏顶栏弹窗）。
+6. **`note-reference` 只读实时嵌入（`embed`）与 `image` / `file` 加密附件闭环**：
+   - 沿用 `NoteReferenceBlockContent(noteId, blockId?)`，在现有 `attributes["referenceDisplay"]`（`"preview"` / `"inline"`）基础上新增 `"embed"` 模式：原位只读渲染目标笔记或指定 Block 及其子树/章节，顶部提供来源头、折叠按钮与「打开原笔记」入口；循环引用或嵌套深度 `> 2` 时自动降级为卡片链接。
+   - 补齐已有 `BlockTypes.IMAGE` / `BlockTypes.FILE` 与 `ManifestObjectKind.BLOB`（`blobs/<id>.blob.enc`）的应用层加密读写闭环：支持 `/image` `/file` 文件选择、剪贴板粘贴截图与文件拖拽（单文件上限 `20 MB`）；图片纯内存解密直出 `ImageBitmap`（锁定时清零缓存），普通文件仅提供显式「另存为导出」及纯文本/代码类附件的应用内只读内存预览，严守不写明文临时文件约束。
+
 ---
 
 # 8. 笔记类型与普通标签
@@ -2189,6 +2224,155 @@ BaseTable 边界：BaseTable 的局部过滤 / 排序与局部 RowId / ColumnId 
 **取舍**：将桌面宿主重构为常驻 Daemon + GUI 客户端增加了本机 IPC 代理层，但彻底消除了租约交接竞态与关窗断连，并使本地、局域网与远程 SSH Agent 共享同一受控入口；记忆作为主工作区内置笔记类型兼顾人机共读、双链与现成密文同步，通过「最近笔记」过滤与独立「记忆中心」化解噪声；后台不偷跑 LLM 自动整理，改以确定性 `memoryKey` upsert、本地相似提示与按需内置 Agent 梳理控制成本与可预测性。
 
 **验证**：内置 `记忆` schema 新旧工作区迁移、4 项语义记忆工具事务/去重/取代/软失效、持久化 Token 跨重启与锁库拦截、受信任直写与 `AiAccessPolicy` 硬隔离、无头 Daemon 独立运行与 Desktop 客户端实时同步、Streamable HTTP MCP 远程协议验收，以及可选 Embedding 加密向量召回与策略收紧即清除。
+
+---
+
+## ADR-019：内置 Agent Harness v2 自主循环、紧凑分页工具、循环内微折叠与双写权限重构
+
+**状态**：Accepted（已按设计落地，详细规约见 [Agent Harness 设计文档](docs/agent-design.md) 第 9 节）。
+
+**背景**：首版内置 `AgentHarness` 残留了四类「聊天框式」约束：（1）默认检索范围设为 `CITED_ONLY` 并将伴随栏当前整篇笔记全文预塞进 Prompt，稍长笔记即触发 `32 段 / 12,000 字符` 硬截断告警；（2）内置 `get_note` 返回冗长的 `RichText.runs` 原始 JSON 且不支持分页翻读，Agent 无法像 Codex / Claude Code 一样完整翻阅长文档；（3）`maxToolRounds = 6` 硬步数天花板在长任务中途强行掐断推理，且缺少循环内旧工具输出微折叠与中途 80% 压缩；（4）选中正文「询问 / 润色」不智能新建会话、不展示精确选区文字且发送后不清空引用，流式输出无条件 `animateScrollToItem` 导致长消息滚动跳动，且会话标题长期停留在「新对话」。
+
+**决定**：
+
+- **无步数上限自主循环 + 默认全库按需探索**：移除硬编码步数天花板，改为 `while (true)` 连续自主循环直至模型自然结束或用户主动停止；改用**连续重复失败/空转熔断器**与**连续 3 次压缩失败熔断器**兜底防空转。新建会话默认范围调整为 `ALL_NOTES`（所有有效策略为 `ALLOW` 的笔记默认可搜索可精读，`LOCKED` 始终绝对隔离，`REFERENCE_ONLY` 仍仅显式 `@` 可读；保留「仅限引用」专注开关）。
+- **轻元数据常驻 + 紧凑分页工具 + 同轮并发只读**：取消打开伴随栏预塞整篇笔记与 `32 段` 硬裁剪告警；仅向模型提供轻量当前笔记指针与章节大纲。升级内置 `get_note` 返回紧凑 Markdown + `[#序号 blockId]` 块锚点并支持 `offset/limit` 分页续读；新增 `get_note_outline` 与 `search_in_note`；同轮多个只读工具调用并发执行并按原顺序确定性汇总结果与 `SourceLedger`。外部 CLI / MCP 保持现有协议兼容。
+- **循环内多层上下文治理管道（Microcompact + Mid-turn Auto-Compact）**：单次工具输出按模型上下文窗口自适应保护并引导分页；在多步循环内部每步推理前执行零成本 **Microcompact**（将较早轮次的超大历史 `TOOL` 输出折叠为紧凑指针，保留近期原文与缓存友好结构），触及窗口 80% 时在循环内即时触发摘要压缩并显式保留 `readNotes / modifiedNotes / pendingProposals` 操作台账。
+- **双写操作权限模式（审阅 / 自动执行）**：新增会话级 `AgentWriteMode`（`REVIEW` 默认出原位 Diff 提案；`AUTO_APPLY` 允许普通笔记新建与局部修改直接经 `TransactionCoordinator` + Change DAG 原子落盘并提供一键撤销），`LOCKED` 隔离与删除二次确认红线不变。
+- **选区询问、智能贴底滚动与异步模型标题**：选区「询问 / 润色」智能新建或复用空会话，精确提取选中文本并在作曲框与用户消息气泡展示可展开的引用预览卡，所有引用按单轮附件语义发送后自动清空；消息列表改为真正贴底滚动并在用户主动向上滚动时立即解绑显示「回到底部」悬浮按钮；首轮回复完成后由后台异步调用轻量模型（可在「Agent 偏好」配置 `titleModelId`，缺省复用当前模型）生成 10–18 字纯文本标题且保持 `lastMessageAt` 零跳序。
+
+**取舍**：取消硬步数上限与开启默认全库探索显著释放了长文档精读与跨库研究能力，但对上下文治理和死循环检测提出更高要求，因此以循环内 Microcompact、操作台账与异常熔断器替代低步数硬截断；普通笔记「自动执行模式」默认关闭需用户显式切换，并依托既有快照 revision 与历史版本提供一键回滚，兼顾效率与安全。
+
+**验证**：无上限多步循环与重复失败熔断单测、循环内 Microcompact 与 Mid-turn 80% 压缩台账单测、长笔记分页完整读取与 `get_note_outline`/`search_in_note`/同轮并发只读集成测试、双写模式与一键撤销测试、选区精确提取与发送清引用测试、异步标题生成及全模块 JVM / Android 构建验收。
+
+---
+
+## ADR-020：笔记 AI 整理（双入口分级落盘）、IDEA 风格原位 Diff 与极简交错执行时间轴
+
+**状态**：Accepted（详细规约见 [Agent Harness 设计文档](docs/agent-design.md) 第 10 节）。
+
+**背景**：在 ADR-019 完成自主推理循环重构后，端到端真实使用仍暴露出四类影响主链路效率的交互缺口：（1）助手消息底部的复制/追加/存为新笔记等纯图标按钮缺少悬停提示；（2）将 AI 回复存为新笔记或编辑长笔记后缺少按工作区已有类型与属性自动归类、补齐标签与优化排版的智能整理闭环；（3）审阅修改提案时顶部「应用所选变更」横幅随正文滚出视口、单块「采纳」仅改勾选态导致用户误以为点击无效、提案卡缺少一键直接应用、Diff 卡片直接暴露 `patch_note_blocks` / `BlockId` UUID 及原始 Markdown 源码；（4）Agent 执行过程仍以三层套娃边框平铺展示，思考文本与工具步未按真实发生时序交错呈现且无法展开单步详情或跳转命中笔记。
+
+**决定**：
+
+- **全量纯图标按钮 Tooltip 规范**：助手消息动作栏（复制 Markdown / 追加到当前笔记 / 存为新笔记）、伴随栏顶部控制键与 Diff 面板操作键统一包裹 `TooltipBox(PlainTooltip)`。
+- **笔记 AI 整理双入口 + 分级安全落盘**：
+  - 核心层提供 `AgentNoteOrganizer`，基于工作区现有 `TagDefinition` 与有效 `PropertyDefinition` 脱敏目录执行无工具 JSON 结构化推理，产出推荐标题、匹配的已有笔记类型、推荐标签/属性值及可选正文排版优化。严格遵守 `AiAccessPolicy`（`LOCKED` 禁发 AI，后台建议仅对 `ALLOW` 笔记生效），绝不静默污染全局 Supertag 类型树。
+  - **入口一（「存为新笔记」）**：自动结合 AI 整理的标题、类型、标签/属性与优化排版直接创建落盘（离线或未配置模型时无缝降级为本地确定性创建）。
+  - **入口二（编辑页「✦ AI 整理」+ 可选保存后静默建议）**：显式点击生成细粒度 Diff 提案（元数据与正文排版分项审阅、支持一键全部应用）；`AiAgentPreferences.autoSuggestNoteOrganizeOnSave`（默认关闭）开启后，仅在用户手动保存（`Ctrl+S`）且笔记为 `ALLOW` 时于后台异步生成非阻塞顶部建议条，绝不静默覆盖手写正文。
+- **IDEA 风格原位 Diff + 全量本地化 + 单块立即应用**：
+  - 提案卡片直接提供主按钮「一键应用」+「对照审阅」+「放弃」。
+  - 原位 Diff 审阅视图顶部改为固定置顶 Sticky 工具栏（含变更进度 `X/N`、`↑/↓` 变更跳转、`渲染预览 / 源码 Diff` 一键切换、`应用已选`、`全部应用`、`退出审阅`）；单块操作明确区分为「参与/跳过」复选切换与「仅应用此块 ✓」单步原子落盘（支持单块原子应用并从未决提案中收敛）。
+  - 彻底隐藏内部工具名与 UUID，全部本地化为人类语义定位文案；未改动长上下文自动折叠保留变更前后 2 段；默认展示按 Tagloom 真实笔记样式渲染的「渲染预览对比」，一键切换展示带行号 Gutter、红删绿增底色及词级深色高亮的 IDEA 风格「源码 Diff」。
+- **极简左侧时间轴 + 真实交错执行步骤流**：
+  - `AgentThreadMessage` 与 `AgentHarnessProgress` 新增向后兼容的有序事件流 `executionSteps: List<AgentExecutionStep>`（按真实时序交错记录 `THINKING` 片段与 `TOOL_GROUP` 并行/单步工具组，附工具类别、脱敏参数、关联笔记 ID 与耗时；旧快照无此字段时自动回退兼容渲染）。
+  - 去除三层实线套娃边框，改为轻量左侧垂直时间轴（Vertical Rail），按类别区分图标展示工具节点并支持点击单步展开详情或直达命中笔记；流式期间动态展开当前活跃步，结束后自动收敛为一行精炼摘要条（含总耗时与步骤计数）。
+
+**取舍**：将单块立即应用与整份提案一键应用同时提供，既解决了长笔记逐块确认的效率痛点，也维持了 `TransactionCoordinator` + `expectedRevision` 乐观锁保护；「保存后静默建议」默认关闭且仅作用于 `ALLOW` 笔记，避免默认自动保存频繁消耗 Token 或违背隐私最小化原则。
+
+**验证**：`core` 行/词级 Diff 算法单测、笔记 AI 整理 JSON 解析与 Schema 约束单测、交错 `executionSteps` 与兼容合并单测；`app:shared` 单块应用提案、笔记 AI 整理端到端集成测试及 Compose Skia 真实渲染验收；全模块 JVM 测试与 Android Debug APK 构建通过。
+
+---
+
+## ADR-021：引用段落全链路预览联动、全分栏可拖拽调宽与编辑区宽幅模式
+
+**状态**：Accepted（详细交互规约见 [Agent Harness 设计文档](docs/agent-design.md) 第 11 节）。
+
+**背景**：在 ADR-020 落地后，实际高频编辑与对话使用中暴露出两类显著体验短板：（1）通过块句柄、代码块、多段合并或 `@` 选段挂载的 `BLOCKS` 引用当 `quotedText` 为空时退化为仅含标题和 `· N 段` 的纯胶囊，用户无法看清具体引用了哪一段、哪段文本，也无法从引用卡直达原文段落，左侧编辑器同样无法感知哪些段落正在被右侧作曲框引用；（2）左导航栏（`236/224.dp`）、右侧 Agent 伴随栏（`388/356.dp`）及全屏工作台右侧 Diff 面板（`460/400.dp`）宽度全部写死，且编辑区阅读列始终限死在固定居中宽度内，宽屏下无法自由调整信息密度。
+
+**决定**：
+
+- **引用段落与文本全链路可视化 + 编辑器双向联动**：
+  - 统一 `AgentContextRefDisplayResolver` 与升级后的 `extractBlocksQuoteText`，覆盖全部块类型（富文本、标题、待办、含空正文的代码块语言兜底、`BaseTable`、附件、页签）；任意携带 `blockIds` 或 `quotedText` 的引用在作曲框与用户消息气泡中**一律渲染 `AgentQuotePreviewCard`**，当历史快照缺失 `quotedText` 时按 `noteId + blockIds` 从编辑器实时反查原文与所在最近小节/段号。
+  - 修复多段合并 `mergeNoteOrBlocksContextRef` 丢弃已提取原文的问题；将 `AgentQuotePreviewCard` 左侧色条由 `IntrinsicSize.Min` 迁移至 `drawBehind` 避免展开滚屏时嵌套测量冲突。
+  - 引用预览卡提供 `定位原文` 动作（点击跳转目标笔记并滚动高亮对应首段）；左侧编辑器对当前作曲框 `activeContextRefs` 正在引用的段落渲染柔和主题色左侧竖条与浅底色联动标记，移除引用或发送后自动消退。
+- **全分栏拖拽调宽 + 编辑区「标准 / 宽幅」切换 + 本机设备偏好持久化**：
+  - 扩展设备本地配置 `AppearancePreferences`（不进入加密快照或跨端同步），新增向后兼容字段 `sidebarWidthDp`、`companionWidthDp`、`hubDiffWidthDp` 与 `editorFullWidth`。
+  - 抽象公共可拖拽分隔条 `WorkspaceResizableDivider`（`1.dp` 视觉线 + `8.dp` 舒适命中热区、悬停高亮与水平双向光标、拖动过程零写盘、松手防抖持久化、**双击恢复默认宽度**、动态按当前视口宽度钳制并始终为中间主舞台保留 `>= 360.dp` 可用宽度）。
+  - 接入左导航栏（`180..420.dp`）、右侧 Agent 伴随栏（`300..680.dp`）与全屏右侧 Diff 面板（`340..760.dp`）；在编辑页顶栏与「设置 → 外观与通用」同步提供编辑区「标准 / 宽幅」一键切换，`CenteredEditorContent` 宽幅态取消最大列宽上限，随中间区域自由舒展。
+
+**取舍**：面板宽度与宽幅模式属于强屏幕尺寸依赖的本机视图偏好，落入 `AppearancePreferences` 而非同步 `WorkspaceConfig`，避免宽屏桌面与窄屏笔记本/手机之间相互覆盖布局。
+
+**验证**：引用解析与多段合并单测、设备偏好持久化单测、Compose UI 拖拽调宽/双击重置/宽幅切换/引用预览定位与左侧高亮联动验收测试及 Skia 截图复核，全模块 JVM 测试与 Android 构建通过。
+
+---
+
+## ADR-022：历史与过期 Diff 修改提案的视觉降噪与分级折叠治理
+
+**状态**：Accepted（详细交互规约见 [Agent Harness 设计文档](docs/agent-design.md) 第 12 节）。
+
+**背景**：在多轮 Agent 对话中，当目标笔记被后续手写编辑或更新一轮提案修改后，早先未采纳的 `PENDING` 提案因乐观锁修订号不一致进入 `STALE_REVISION` 冲突态；原有界面持续将其渲染为完整展开卡片、刺眼红字告警与四个操作按钮（含已无法提交的「在左侧正文中审阅」），同时已结案的 `APPLIED` / `DISCARDED` 提案也占据多行卡片空间，造成历史对话流视觉噪音过高。
+
+**决定**：
+
+- **零 Schema 破坏的四级动态展示分类（`AgentProposalDisplayMode`）**：
+  - `ACTIVE_FULL`：当前基准一致（或仅因编辑器内存存在未保存草稿暂缓）的待审阅提案，维持完整卡片与「一键应用 / 在左侧正文中审阅 / 放弃」。
+  - `EXPIRED_LATEST_SOFT`：位于最新一条助手消息且同篇笔记无更新提案、仅因当前手改或删除而过期的提案；保持温和展开并去除大红报错视觉，隐藏已失效的「在左侧正文中审阅」按钮，仅保留「基于最新内容重算提案」「复制建议文本」「放弃」，重算成功后立即恢复为完整可执行卡片。
+  - `EXPIRED_COLLAPSED`：非最新轮次或同篇笔记已有更新提案的历史过期提案；默认折叠为低调中性灰单行记录条（点击可展开查看温和说明与重算/复制/放弃操作，不展示失效审阅入口）。
+  - `APPLIED_COMPACT` / `DISCARDED_COMPACT`：所有已应用、已放弃的历史提案统一收口为紧凑单行状态条，保持整条会话流清爽有序。
+- **审阅态防滞留**：当同篇笔记落盘了更新提案或当前审阅提案降级为 `EXPIRED_COLLAPSED` / 终态时，自动退出已失效的旧审阅态 `activeReviewProposalId`，防止编辑器滞留在不可提交的旧 Diff 画布中。
+
+**取舍**：不改写或物理隐藏历史 `AgentMutationProposal` 加密快照，仅在展示层结合最新修订号与回合顺序实时归类，既完整保留可追溯对话脉络与随时重算/复制建议文本的退路，又彻底消除历史红字告警噪音。
+
+**验证**：提案分级判定纯单测、Desktop Compose UI（历史过期默认折叠、点击展开重算恢复、最新轮次手改温和展开、已应用/已放弃单行收口）与 Skia 截图核查，以及全模块回归测试通过。
+
+---
+
+## ADR-023：自研 `Tools + Skills` 架构、严格原生 `Block` JSON 写作协议与 `callout` 容器块
+
+**状态**：Accepted（详细规约见 [Agent Harness 设计文档](docs/agent-design.md) 第 13 节）。
+
+**背景**：此前内置 Agent 与外部 MCP 的写工具（`patch_note_blocks`、`create_note`）以及 `AgentNoteOrganizer` 均以 Markdown 字符串作为中间传输格式，再经 `MarkdownImporter` 转换为 Tagloom Block。这不仅导致带列表的提示框（如 `> **提示：**\n> - ...`）拆裂为多个斜体 `quote` 块并残留字面 `- `，更使 Tagloom 原生的 `callout`、`tabs`/`tab`、`base-table`、`note-reference` 及 `highlight`/`text-color`/`underline` 等富文本 `InlineMark` 在 AI 写作链路上全部失效。与此同时，Tagloom 的 `AgentHarness` 已完全自研且零第三方框架依赖，亟需一套统一的 `Tools + Skills` 体系让内置 Agent 与第三方外部 Agent 共享同一份原生写作与记忆规范。
+
+**决定**：
+
+- **自研 `AgentHarness` 的通用 `Tools + Skills` 体系**：
+  - 在 `core` 引入 `AgentSkillDefinition`、`AgentSkillProvider` 扩展端口（预留后续工作区自定义 Skill）与 `AgentSkillRegistry`。
+  - 系统提示词仅注入精简 Skill 目录，通过渐进式披露工具 `read_skill(name, section?)` 按需加载详细规范；外部 MCP / CLI / REST 同源暴露 `list_skills` 与 `read_skill`。
+  - 首发两个同源标准 Skills：`tagloom-note-authoring` 与 `tagloom-memory-management`，并同步导出仓库根目录 `skills/tagloom-note-authoring/SKILL.md` 与 `skills/tagloom-memory-management/SKILL.md`（单测强制校验零漂移），供 Claude Code / Codex / Antigravity / OpenCode 直接复用。
+- **严格底层 `Block` + `RichText.runs` JSON 写作协议与 `markdown` 分层退场**：
+  - 新增 `BlockDraft` 递归草稿模型与 `BlockDraftCodec`：AI 严格按底层 `type` + `content`（`_contentType`、`richText.runs[{text, marks:[{type, attributes}]}]` 等）+ 可选 `attributes` + 递归 `children` 编写，零行内语法解析损耗；系统落盘时自动递归展开、分配不透明稳定 `BlockId` / `parentId` / `orderKey` 并执行 `NoteNormalizer` + `NoteValidator`，校验失败时返回字段路径级精确纠错信息供模型自修正。
+  - **内置 Agent** 的 `patch_note_blocks` / `create_note` 彻底移除 `markdown` 参数，仅保留 `blocks`；**外部 MCP / CLI** 主推 `blocks`，短期保留 `markdown` 作为旧脚本向后兼容回退（不可混传）。
+  - `get_note` 新增 `format: "compact" | "blocks"`（默认 `compact` 节省上下文预算，精修前可传 `blocks` 读取精确底层 Block JSON）。
+- **新增原生 `callout` 容器块（全链路闭环）**：
+  - 协议新增 `BlockTypes.CALLOUT = "callout"` 与 `CalloutBlockContent(tone, title)`（`_contentType = "callout"`，`tone` 支持 `info` / `tip` / `warning` / `danger`），通过 `parentId` 承载嵌套子块；完整覆盖校验、规范化、FTS5 索引、Markdown 导入导出、同步冲突摘要与桌面/Android 共享 `CalloutBlockEditor`。
+- **原生块提案、WYSIWYG 原位 Diff 与 `AgentNoteOrganizer` 全路径对齐**：
+  - `AgentProposalItem` 新增原生 `blocks: List<BlockDraft>?`（仅保留可空 `markdown` 兼容历史旧快照）；IDEA 双模原位 Diff 默认「渲染预览」直接按 Tagloom 原生块组件渲染（含 `callout`/`tabs`/`base-table`/`code`/`RichText.runs`），「源码 Diff」展示格式化后的原生 Block JSON 逐行与词级高亮对照。
+  - `AgentNoteOrganizer`（AI 整理 / 存为新笔记 / 保存后静默建议）同步改为输出原生 `optimizedBlocks` JSON，彻底消除全部 AI 写路径上的 Markdown 转换损耗。
+
+**取舍**：采用严格底层 `Block` + `RichText.runs` JSON（结合递归 `children` 消除手写 ID 负担）而非“简化 DSL”或“Markdown+扩展”，虽然单次工具载荷略长于纯 Markdown，但换取了 100% 协议零损耗、与本地权威快照单一事实源完全一致、无正则/解析边界漏洞，以及通过 `read_skill` + 字段级报错实现高一次通过率。
+
+**验证**：`BlockDraftCodec` 编解码与字段纠错单测、`Callout` 协议/校验/索引/Markdown 互转单测、`SKILL.md` 漂移校验单测、四协议（含 `GeminiNativeCodec`）工具 Schema 兼容测试、MCP/CLI `list_skills`/`read_skill`/`blocks` 端到端测试、Desktop Compose `CalloutBlockEditor` 与 WYSIWYG 原生块 Diff UI 测试、Android Debug 构建及 Skia 视觉复核。
+
+---
+
+## ADR-024：通用折叠与实时大纲、加密附件交互闭环及四大原生技术/排版块（`diagram` / `math` / `columns` / `code-diff` / `embed`）
+
+**状态**：Accepted（协议细则见第 7.6 节，AI 写作接入见 [Agent Harness 设计文档](docs/agent-design.md) 第 14 节）。
+
+**背景**：在 ADR-023 打通 AI 原生 Block 写作与 `callout` 后，面向技术知识库和长文档编辑仍存在四类高频痛点：长教程缺少章节折叠与随滚导航；协议已定义的 `image`/`file` 加密附件尚无编辑器插入、粘贴与预览闭环；Mermaid 架构图、LaTeX 公式、多栏对照和前后代码对比缺少原生块表达；`note-reference` 只能显示卡片/行内链接，尚不支持原位只读嵌入目标笔记或指定块。
+
+**决定**：
+
+- **折叠与目录不造新 Block 类型**：
+  - 折叠下沉为通用编辑器能力（Heading 按级折叠 + 有子块的列表/Callout 子树折叠 + 长 `code`/`code-diff`/`base-table`/`diagram` 单块收起摘要）；日常展开/折叠属于本地 UI 状态，不触发快照 revision 与同步冲突，并通过可选 `Block.attributes["defaultCollapsed"] = true` 覆盖「默认收起」语义。
+  - 目录由编辑器实时扫描当前笔记 `heading` 块派生渲染：宽屏在正文右侧边缘呈现悬浮刻度条（支持 Hover/点击展开、钉住/取消钉住、一键折叠展开全部标题与跨折叠区定位），窄屏/Android 走顶栏大纲弹窗。
+- **补齐 `image` / `file` 加密附件应用闭环**：
+  - 复用 `ManifestObjectKind.BLOB`、`WrappingKeyPurpose.BLOB` 与 `blobs/<id>.blob.enc` 加密信封，经 `TransactionCoordinator` 原子落盘并自动参与密文备份、同步与主密钥轮换；单文件上限 `20 MB`。
+  - 支持 `/image` `/file` 文件选择、剪贴板粘贴截图与拖拽导入；图片在内存中解密直出 `ImageBitmap`（锁定工作区立即清空缓存）并支持宽幅切换与大图预览；普通文件严守不写明文临时文件约束，提供「另存为导出」及纯文本/代码附件应用内内存预览。
+- **采用纯 KMP Compose 离线引擎渲染 `diagram`（Mermaid）与 `math`（LaTeX）**：
+  - 新增 `BlockTypes.DIAGRAM`（`DiagramBlockContent(engine, source, caption)`）与 `BlockTypes.MATH`（`MathBlockContent(expression, caption)`）及对称行内 `InlineMarkTypes.MATH = "math"`。
+  - 零新增 WebView / JCEF 重依赖，在 `core` 实现纯 Kotlin 解析与布局 IR，在 `app/shared` 用 Compose Canvas 矢量绘制：覆盖 7 大高频 Mermaid 图种（`flowchart/graph`、`sequenceDiagram`、`stateDiagram-v2`、`classDiagram`、`erDiagram`、`pie`、`mindmap`）与核心 LaTeX 数学排版（分式、根号、上下标、大型运算符、矩阵/分段函数、伸缩括号、希腊字母与字体样式）；未知/错误语法优雅降级展示源码与定位提示。
+- **新增 `columns`/`column` 多栏容器、`code-diff` 响应式对比块与 `note-reference` `embed` 模式**：
+  - `columns`/`column` 支持 2–4 栏相对权重 `weight`（宽屏拖拽调宽，窄屏 `< 640dp` 自动垂直堆叠），禁止多栏嵌套。
+  - `code-diff` 结构化存储 `language`/`before`/`after`/`beforeLabel`/`afterLabel`，宽屏默认 Split 双栏且可切 Unified 单栏，窄屏 `< 640dp` 自动退化为 Unified 单栏，支持编辑源码、一键复制新代码与 Markdown ```` ```diff ```` 双向互转。
+  - `note-reference` 在现有 `attributes["referenceDisplay"]` 中增加 `"embed"`，支持只读原位渲染目标笔记或指定 Block 及其子树，遇循环引用或深度 `> 2` 自动降级为卡片链接，并补齐 `/embed` / `/reference` 选笔记与选块入口。
+- **AI 原生写作与 WYSIWYG Diff 全量同步**：
+  - 所有新块类型、行内 `math` Mark、`defaultCollapsed` 与 `note-reference.embed` 全量接入 `BlockDraftCodec`、`AgentNativeBlockPreview`、`MarkdownImporter`/`MarkdownExporter` 与 `tagloom-note-authoring` Skill（与仓库 `skills/tagloom-note-authoring/SKILL.md` 保持字节级零漂移校验）；继续禁止 AI 凭空伪造不存在的 `blobId`。
+
+**取舍**：选择纯 KMP Compose 原生引擎而非打包 JCEF/WebView + `mermaid.js`/`katex.js`，虽在极冷门 Mermaid 扩展图种与冷门 LaTeX 宏包上弱于浏览器全量引擎（通过源码优雅降级兜底），但换取了安装包零膨胀、Desktop/Android 行为 100% 一致、无滚轮/焦点穿透、100% 离线隐私与 Skia 自动化视觉验证能力。
+
+**验证**：`core` 新块协议/校验/三方合并/Markdown 互转/Mermaid 7 图种解析布局/LaTeX 排版解析/`BlockDraftCodec` 与 `SKILL.md` 漂移单测；加密 Blob 落盘/读取/锁定清零/同步复制集成测试；Desktop Compose 通用折叠、悬浮大纲、加密附件、多栏宽窄屏、`code-diff` 宽窄屏、`embed` 循环降级、Mermaid/LaTeX 渲染与 WYSIWYG Diff UI 测试及 Skia 视觉复核；Android Debug 构建验证。
 
 ---
 

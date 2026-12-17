@@ -4,13 +4,14 @@ import com.oruke.tagloom.core.markdown.MarkdownCodec
 import com.oruke.tagloom.core.markdown.MarkdownImportOptions
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** 验证真实 Markdown 语言别名、嵌套词法及纯文本降级经过显示层后不改变原文。 */
 class CodeSyntaxRenderingTest {
-    /** 常用代码和配置语言从 Markdown 导入后均产生语法颜色，并保留原文偏移。 */
+    /** 常用代码和配置语言从 Markdown 导入后均产生语法颜色，并保留原文偏移；diff 围栏同步升级为原生代码对比块。 */
     @Test
     fun highlightsImportedLanguagesWithoutRewritingCode() {
         val examples = mapOf(
@@ -24,7 +25,6 @@ class CodeSyntaxRenderingTest {
             "sh" to "#!/bin/sh\necho \"hello\" # greeting",
             "rust" to "fn main() { let count = 42; println!(\"hello\"); }",
             "java" to "public class Example { String name = \"sample\"; }",
-            "diff" to "@@ -1 +1 @@\n-old value\n+new value",
             "markdown" to "## Example\n**strong** and [details](page.md)",
         )
         examples.forEach { (language, code) ->
@@ -41,6 +41,23 @@ class CodeSyntaxRenderingTest {
             assertTrue(highlighted.spanStyles.isNotEmpty(), "$language 应有真实语法颜色")
             assertTrue(highlighted.spanStyles.all { it.start >= 0 && it.end <= code.length })
         }
+
+        // ADR-024：`diff` 围栏导入升级为原生 CodeDiffBlockContent，同时语法高亮器仍保留 diff 词法着色能力。
+        val diffCode = "@@ -1 +1 @@\n-old value\n+new value"
+        val diffNote = MarkdownCodec.import(
+            "```diff\n$diffCode\n```",
+            MarkdownImportOptions(
+                "示例",
+                importedAt = "2026-01-01T00:00:00Z",
+                blockIdFactory = { BlockId("sample-diff-$it") }),
+        ).note
+        val diffContent = diffNote.blocks.single().content as CodeDiffBlockContent
+        assertEquals("old value", diffContent.before)
+        assertEquals("new value", diffContent.after)
+        val highlightedDiff = CodeSyntaxHighlighter.highlight(diffCode, "diff", CodeSyntaxPalette.Light)
+        assertEquals(diffCode, highlightedDiff.text, "diff")
+        assertTrue(highlightedDiff.spanStyles.isNotEmpty(), "diff 应有真实语法颜色")
+        assertTrue(highlightedDiff.spanStyles.all { it.start >= 0 && it.end <= diffCode.length })
     }
 
     /** HTML 内的脚本与多行注释都从完整原文分词，切换主题只替换颜色。 */

@@ -23,6 +23,9 @@ object InlineMarkTypes {
     /** 单词或短语级行内代码样式。 */
     const val CODE: String = "code"
 
+    /** 行内 LaTeX 数学公式样式（与块级 `math` Block 对称）。 */
+    const val MATH: String = "math"
+
     /** 使用语义色 token 的高亮样式。 */
     const val HIGHLIGHT: String = "highlight"
 

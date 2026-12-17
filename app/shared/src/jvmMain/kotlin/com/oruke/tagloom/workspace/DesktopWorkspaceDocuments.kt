@@ -1,8 +1,12 @@
 package com.oruke.tagloom.workspace
 
+import com.oruke.tagloom.platform.SelectedAttachmentFile
+import com.oruke.tagloom.platform.WorkspaceAttachmentGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -47,6 +51,72 @@ internal class DesktopWorkspaceDocuments : WorkspaceDocumentAccess {
         val archive = chooseBackupArchive() ?: return null
         val target = chooseDirectory(DesktopWorkspaceDialogText.restoreWorkspaceDirectoryTitle()) ?: return null
         return restore(archive, target)
+    }
+
+    /**
+     * 通过 Swing 文件选择器选取待加密导入的图片或普通文件。
+     *
+     * @param imagesOnly 为 `true` 时默认筛选常见图片格式。
+     * @return 校验体积后的内存字节载荷；取消选择返回 null。
+     */
+    override suspend fun pickAttachmentFile(imagesOnly: Boolean): SelectedAttachmentFile? {
+        val chosen = withContext(Dispatchers.Swing) {
+            val chooser = JFileChooser().apply {
+                dialogTitle = if (imagesOnly) "选择图片" else "选择附件文件"
+                fileSelectionMode = JFileChooser.FILES_ONLY
+                isMultiSelectionEnabled = false
+                if (imagesOnly) {
+                    fileFilter = FileNameExtensionFilter("图片文件 (PNG, JPG, WebP, GIF, BMP)", "png", "jpg", "jpeg", "webp", "gif", "bmp")
+                }
+            }
+            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                chooser.selectedFile.toPath().toAbsolutePath().normalize()
+            } else {
+                null
+            }
+        } ?: return null
+
+        return withContext(Dispatchers.IO) {
+            require(Files.isRegularFile(chosen, NOFOLLOW_LINKS)) { "所选附件不是常规文件" }
+            val size = Files.size(chosen)
+            require(size in 1L..WorkspaceAttachmentGateway.MAX_ATTACHMENT_BYTES) {
+                "单个附件大小须在 1 字节到 ${WorkspaceAttachmentGateway.MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB 之间"
+            }
+            val fileName = chosen.fileName?.toString().orEmpty().ifBlank { "attachment.bin" }
+            SelectedAttachmentFile(
+                fileName = fileName,
+                mimeType = WorkspaceAttachmentGateway.guessMimeType(fileName),
+                bytes = Files.readAllBytes(chosen),
+            )
+        }
+    }
+
+    /**
+     * 通过 Swing 保存对话框让用户指定路径，并将附件明文字节直接写出到目标文件。
+     *
+     * @param suggestedFileName 建议文件名。
+     * @param bytes 附件明文字节。
+     * @return 写入完成返回 `true`，取消返回 `false`。
+     */
+    override suspend fun saveAttachmentBytes(suggestedFileName: String, bytes: ByteArray): Boolean {
+        val destination = withContext(Dispatchers.Swing) {
+            val chooser = JFileChooser().apply {
+                dialogTitle = "另存为附件"
+                fileSelectionMode = JFileChooser.FILES_ONLY
+                selectedFile = java.io.File(suggestedFileName)
+            }
+            if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                chooser.selectedFile.toPath().toAbsolutePath().normalize()
+            } else {
+                null
+            }
+        } ?: return false
+
+        withContext(Dispatchers.IO) {
+            destination.parent?.let(Files::createDirectories)
+            Files.write(destination, bytes)
+        }
+        return true
     }
 
     /**

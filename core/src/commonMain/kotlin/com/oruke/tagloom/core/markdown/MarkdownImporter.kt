@@ -9,10 +9,15 @@ import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.BlockContent
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.BlockTypes
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
+import com.oruke.tagloom.core.model.DiagramEngines
 import com.oruke.tagloom.core.model.DividerBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
 import com.oruke.tagloom.core.model.InlineRun
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.RichTextBlockContent
 import com.oruke.tagloom.core.model.TodoBlockContent
@@ -61,6 +66,22 @@ internal object MarkdownImporter {
                 continue
             }
 
+            if (MarkdownCodeDiffCodec.startsDisplayMath(line)) {
+                val math = MarkdownCodeDiffCodec.parseDisplayMath(
+                    lines = contentLines,
+                    startIndex = lineIndex,
+                    blockId = options.blockIdFactory(index),
+                    orderKey = orderKey(index),
+                )
+                if (math != null) {
+                    blocks += math.block
+                    warnings += math.warnings
+                    lineIndex = math.nextLineIndex
+                    index += 1
+                    continue
+                }
+            }
+
             val heading = HEADING.matchEntire(line)
             if (heading != null) {
                 val level = heading.groupValues[1].length
@@ -78,6 +99,22 @@ internal object MarkdownImporter {
                     index += 1
                 }
                 lineIndex += 1
+                continue
+            }
+
+            val callout = MarkdownCalloutParser.parse(
+                lines = contentLines,
+                startIndex = lineIndex,
+                startBlockIndex = index,
+                orderKey = orderKey(index),
+                options = options,
+                definitions = definitions,
+            )
+            if (callout != null) {
+                blocks += callout.blocks
+                warnings += callout.warnings
+                lineIndex = callout.nextLineIndex
+                index += callout.consumedBlockCount
                 continue
             }
 
@@ -162,13 +199,48 @@ internal object MarkdownImporter {
             lineIndex += 1
             emptyList()
         }
-        return ParsedCodeBlock(
-            block = Block(
+        val rawBody = codeLines.joinToString("\n")
+        val normalizedLanguage = fence.language?.trim()?.lowercase()
+        val parsedBlock = when (normalizedLanguage) {
+            DiagramEngines.MERMAID -> Block(
+                id = blockId,
+                type = BlockTypes.DIAGRAM,
+                orderKey = orderKey,
+                content = DiagramBlockContent(engine = DiagramEngines.MERMAID, source = rawBody),
+            )
+
+            "diff" -> {
+                val diff = MarkdownCodeDiffCodec.parseUnifiedDiff(rawBody)
+                Block(
+                    id = blockId,
+                    type = BlockTypes.CODE_DIFF,
+                    orderKey = orderKey,
+                    content = CodeDiffBlockContent(
+                        language = null,
+                        before = diff.before,
+                        after = diff.after,
+                        beforeLabel = diff.beforeLabel,
+                        afterLabel = diff.afterLabel,
+                    ),
+                )
+            }
+
+            "math", "latex", "tex" -> Block(
+                id = blockId,
+                type = BlockTypes.MATH,
+                orderKey = orderKey,
+                content = MathBlockContent(expression = rawBody.trim()),
+            )
+
+            else -> Block(
                 id = blockId,
                 type = BlockTypes.CODE,
                 orderKey = orderKey,
-                content = CodeBlockContent(language = fence.language, text = codeLines.joinToString("\n")),
-            ),
+                content = CodeBlockContent(language = fence.language, text = rawBody),
+            )
+        }
+        return ParsedCodeBlock(
+            block = parsedBlock,
             nextLineIndex = lineIndex,
             warnings = warnings,
         )
@@ -314,6 +386,7 @@ internal object MarkdownImporter {
      */
     private fun isBlockStart(line: String): Boolean =
         MarkdownCodeFence.opening(line) != null ||
+            MarkdownCodeDiffCodec.startsDisplayMath(line) ||
             HEADING.matches(line) ||
             TODO.matches(line) ||
             BULLET.matches(line) ||
@@ -355,6 +428,9 @@ internal object MarkdownImporter {
         is RichTextBlockContent -> content.richText.runs.flatMap(InlineRun::annotationIds)
         is HeadingBlockContent -> content.richText.runs.flatMap(InlineRun::annotationIds)
         is TodoBlockContent -> content.richText.runs.flatMap(InlineRun::annotationIds)
+        is CalloutBlockContent -> content.title.runs.flatMap(InlineRun::annotationIds)
+        is DiagramBlockContent -> content.caption.runs.flatMap(InlineRun::annotationIds)
+        is MathBlockContent -> content.caption.runs.flatMap(InlineRun::annotationIds)
         is BaseTableBlockContent -> buildList {
             addAll(content.title.runs.flatMap(InlineRun::annotationIds))
             content.columns.forEach { column -> addAll(column.name.runs.flatMap(InlineRun::annotationIds)) }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentContextRefKind
 import com.oruke.tagloom.core.ai.AgentSourceEntry
+import com.oruke.tagloom.core.ai.AiErrorClassifier
 import com.oruke.tagloom.core.ai.AiModelConfig
 import com.oruke.tagloom.core.ai.AiModelToolsState
 import com.oruke.tagloom.core.ai.AiRetrievalScope
@@ -19,6 +20,14 @@ import com.oruke.tagloom.editor.createNoteFromAssistantMarkdown
 import com.oruke.tagloom.editor.resolveNoteAiAccessPolicy
 import com.oruke.tagloom.platform.WorkspaceAgentConfigSnapshot
 import com.oruke.tagloom.platform.WorkspaceAgentCredentialStatus
+
+/**
+ * 将单轮 Agent 对话执行期捕获到的异常归一化为「错误大类:脱敏诊断码」字符串（严禁包含密钥或笔记明文）。
+ *
+ * @param error 运行期间捕获的非取消异常。
+ * @return 形如 `invalid_request:http_400_INVALID_ARGUMENT`、`auth:http_401`、`timeout:request_timeout` 的脱敏诊断编码。
+ */
+internal fun classifyAgentTurnError(error: Throwable): String = AiErrorClassifier.classify(error)
 
 /**
  * 在解锁工作区树内共享唯一的双形态 Agent 控制器（预览环境为空时安全降级）。
@@ -175,30 +184,46 @@ internal fun buildNoteContextRef(
     noteId: ObjectId,
     title: String,
     blockIds: List<BlockId> = emptyList(),
+    quotedText: String? = null,
 ): AgentContextRef {
     val cleanTitle = title.ifBlank { "未命名笔记" }
-    return if (blockIds.isEmpty()) {
+    val cleanQuote = quotedText?.trim()?.takeIf(String::isNotEmpty)
+    return if (blockIds.isEmpty() && cleanQuote == null) {
         AgentContextRef(id = "note:${noteId.value}", kind = AgentContextRefKind.NOTE, noteId = noteId, label = cleanTitle)
     } else {
         val cleanBlocks = blockIds.distinct()
-        val digestHex = cleanBlocks.joinToString("|") { it.value }.hashCode().toUInt().toString(16)
+        val digestSource = buildString {
+            append(cleanBlocks.joinToString("|") { it.value })
+            if (cleanQuote != null) {
+                append("::")
+                append(cleanQuote)
+            }
+        }
+        val digestHex = digestSource.hashCode().toUInt().toString(16)
+        val label = when {
+            cleanQuote != null -> "$cleanTitle · 划选片段"
+            else -> "$cleanTitle · ${cleanBlocks.size} 段"
+        }
         AgentContextRef(
             id = "blocks:${noteId.value}:${cleanBlocks.size}:$digestHex",
             kind = AgentContextRefKind.BLOCKS,
             noteId = noteId,
             blockIds = cleanBlocks,
-            label = "$cleanTitle · ${cleanBlocks.size} 段",
+            label = label,
+            quotedText = cleanQuote,
         )
     }
 }
 
 /**
- * 将新挂载的单篇笔记或段落引用合并进现有活跃引用列表：同篇笔记多次挂载精确段落自动去重合并为 `N 段` 单枚胶囊。
+ * 将新挂载的单篇笔记或段落引用合并进现有活跃引用列表：同篇笔记多次挂载精确段落自动去重合并为 `N 段` 并同步刷新真实原文摘录。
  *
  * @param existing 当前作曲框活跃 `@` 引用列表。
  * @param noteId 目标笔记稳定 ID。
  * @param title 笔记标题。
  * @param blockIds 待挂载的稳定段落列表；为空表示整篇笔记挂载。
+ * @param quotedText 可选已提取的原文摘录。
+ * @param quoteResolver 合并多段后按完整块集合重算原文摘录的解析器。
  * @return 合并更新后的活跃引用列表。
  */
 internal fun mergeNoteOrBlocksContextRef(
@@ -206,6 +231,8 @@ internal fun mergeNoteOrBlocksContextRef(
     noteId: ObjectId,
     title: String,
     blockIds: List<BlockId>,
+    quotedText: String? = null,
+    quoteResolver: ((List<BlockId>) -> String?)? = null,
 ): List<AgentContextRef> {
     if (blockIds.isEmpty()) {
         val wholeRef = buildNoteContextRef(noteId, title, emptyList())
@@ -219,10 +246,17 @@ internal fun mergeNoteOrBlocksContextRef(
     val priorBlocksIdx = existing.indexOfFirst { it.kind == AgentContextRefKind.BLOCKS && it.noteId == noteId }
     return if (priorBlocksIdx >= 0) {
         val mergedIds = (existing[priorBlocksIdx].blockIds + blockIds).distinct()
-        val mergedRef = buildNoteContextRef(noteId, title, mergedIds)
+        val resolvedQuote = quoteResolver?.invoke(mergedIds)
+            ?: listOfNotNull(existing[priorBlocksIdx].quotedText?.trim(), quotedText?.trim())
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString("\n")
+                .takeIf(String::isNotEmpty)
+        val mergedRef = buildNoteContextRef(noteId, title, mergedIds, quotedText = resolvedQuote)
         existing.mapIndexed { idx, item -> if (idx == priorBlocksIdx) mergedRef else item }
     } else {
-        val nextRef = buildNoteContextRef(noteId, title, blockIds)
+        val resolvedQuote = quotedText?.trim()?.takeIf(String::isNotEmpty) ?: quoteResolver?.invoke(blockIds)
+        val nextRef = buildNoteContextRef(noteId, title, blockIds, quotedText = resolvedQuote)
         if (existing.any { it.id == nextRef.id }) existing else existing + nextRef
     }
 }
@@ -285,6 +319,7 @@ internal suspend fun WorkspaceAgentHarnessController.deleteThread(threadId: Obje
 internal fun WorkspaceAgentHarnessController.jumpToCitation(entry: AgentSourceEntry, isCompactViewport: Boolean) {
     if (workspace.editorState.documents.none { it.id == entry.noteId }) return
     allNotesPageActive = false
+    memoryCenterPageActive = false
     if (fullScreenAgentActive) {
         fullScreenAgentActive = false
         companionVisible = !isCompactViewport
@@ -293,10 +328,42 @@ internal fun WorkspaceAgentHarnessController.jumpToCitation(entry: AgentSourceEn
         companionVisible = false
         showReturnToAgentPill = true
     }
+    // 从引用角标跳转原文时保留当前来源会话，不强行切换成目标笔记历史会话。
+    suppressNextCompanionSyncFor(entry.noteId)
     workspace.editorState.selectDocument(entry.noteId)
     promoteRecentNote(entry.noteId)
     highlightCounter += 1
     highlightedCitation = AgentCitationHighlight(entry.noteId, entry.blockId, highlightCounter)
+}
+
+/**
+ * 点击作曲框或历史消息气泡内的引用预览卡「定位原文」，立即打开目标笔记、滚动到首个目标段落并触发高亮。
+ *
+ * @param ref 被点击的上下文引用。
+ * @param isCompactViewport 当前是否为窄屏布局。
+ */
+internal fun WorkspaceAgentHarnessController.jumpToContextRef(
+    ref: AgentContextRef,
+    isCompactViewport: Boolean,
+) {
+    val noteId = ref.noteId ?: return
+    if (workspace.editorState.documents.none { it.id == noteId }) return
+    allNotesPageActive = false
+    memoryCenterPageActive = false
+    if (fullScreenAgentActive) {
+        fullScreenAgentActive = false
+        companionVisible = !isCompactViewport
+    }
+    if (isCompactViewport) {
+        companionVisible = false
+        showReturnToAgentPill = true
+    }
+    // 从引用预览卡跳转原文时保留当前来源会话，不强行冲掉正在讨论的对话。
+    suppressNextCompanionSyncFor(noteId)
+    workspace.editorState.selectDocument(noteId)
+    promoteRecentNote(noteId)
+    highlightCounter += 1
+    highlightedCitation = AgentCitationHighlight(noteId, ref.blockIds.firstOrNull(), highlightCounter)
 }
 
 /** 将助手回答追加到当前活动笔记末尾并触发保存。 */
@@ -318,10 +385,12 @@ internal fun WorkspaceAgentHarnessController.saveMessageAsNewNote(
     val newId = workspace.editorState.createNoteFromAssistantMarkdown(suggestedTitle, markdown)
     promoteRecentNote(newId)
     allNotesPageActive = false
+    memoryCenterPageActive = false
     if (fullScreenAgentActive) {
         fullScreenAgentActive = false
         companionVisible = true
     }
+    suppressNextCompanionSyncFor(newId)
     onSave()
     return newId
 }

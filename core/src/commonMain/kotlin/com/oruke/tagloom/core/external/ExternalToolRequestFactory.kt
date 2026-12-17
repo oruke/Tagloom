@@ -50,6 +50,17 @@ object ExternalToolRequestFactory {
                 ExternalToolArguments.string(obj, "blockId")?.let(ExternalToolArguments::opaque)
             }
         }
+        if (tool == AgentToolName.GET_NOTE) {
+            ExternalToolArguments.string(arguments, "format")?.let { fmt ->
+                if (fmt != "blocks" && fmt != "compact") throw ExternalCallException("invalid_arguments")
+            }
+            ExternalToolArguments.integer(arguments, "limit", 80, 1..200)
+        }
+        if (tool == AgentToolName.READ_SKILL) {
+            val skillName = ExternalToolArguments.string(arguments, "name", true)!!.trim()
+            if (skillName.isEmpty() || skillName.length > 128) throw ExternalCallException("invalid_arguments")
+            ExternalToolArguments.string(arguments, "section")
+        }
         val paginated = tool in setOf(
             AgentToolName.SEARCH_NOTES, AgentToolName.QUERY_NOTES, AgentToolName.LIST_NOTES,
             AgentToolName.GET_TAGS, AgentToolName.GET_BACKLINKS, AgentToolName.GET_SAVED_QUERIES,

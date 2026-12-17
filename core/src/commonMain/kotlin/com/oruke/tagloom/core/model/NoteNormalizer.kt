@@ -46,9 +46,25 @@ object NoteNormalizer {
                 title = RichTextNormalizer.normalize(content.title),
             )
 
+            is CalloutBlockContent -> content.copy(
+                title = RichTextNormalizer.normalize(content.title),
+            )
+
+            is DiagramBlockContent -> content.copy(
+                engine = DiagramEngines.normalizeOrDefault(content.engine),
+                caption = RichTextNormalizer.normalize(content.caption),
+            )
+
+            is MathBlockContent -> content.copy(
+                caption = RichTextNormalizer.normalize(content.caption),
+            )
+
             is BaseTableBlockContent -> BaseTableNormalizer.normalize(content)
 
             is CodeBlockContent,
+            is CodeDiffBlockContent,
+            ColumnsBlockContent,
+            is ColumnBlockContent,
             is DatabaseBlockContent,
             DividerBlockContent,
             is NoteReferenceBlockContent,

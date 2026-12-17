@@ -52,6 +52,7 @@ object CliCommandParser {
             AgentToolName.GET_BLOCK -> listOf("noteId", "blockId")
             AgentToolName.GET_TAG_SCHEMA -> listOf("tagId")
             AgentToolName.GET_SAVED_QUERY, AgentToolName.RUN_SAVED_QUERY -> listOf("queryId")
+            AgentToolName.READ_SKILL -> listOf("name")
             else -> emptyList()
         }
         if (tool == AgentToolName.SEARCH_NOTES || tool == AgentToolName.MEMORY_RECALL) {
@@ -87,7 +88,7 @@ object CliCommandParser {
                 "tagIds", "tags", "tiers", "relatedNoteIds" ->
                     JsonArray((result[name] as? JsonArray).orEmpty() + JsonPrimitive(pair[1]))
                 "customTagId" -> if (pair[1] == "null" || pair[1] == "none") JsonNull else JsonPrimitive(pair[1])
-                "operations" -> Json.parseToJsonElement(pair[1]).takeIf { it is JsonArray } ?: throw CliCommandException("invalid_arguments")
+                "operations", "blocks" -> Json.parseToJsonElement(pair[1]).takeIf { it is JsonArray } ?: throw CliCommandException("invalid_arguments")
                 "note", "properties", "propertyUpdates" -> if (pair[0] == "--where") {
                     val components = pair[1].split('=', limit = 2)
                     if (components.size != 2) throw CliCommandException("invalid_arguments")

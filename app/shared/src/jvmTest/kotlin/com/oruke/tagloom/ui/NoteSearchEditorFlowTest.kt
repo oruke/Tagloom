@@ -46,7 +46,7 @@ class NoteSearchEditorFlowTest {
             onNodeWithTag("note-search-input").assertIsFocused().assertTextContains("Needle")
             assertCount("1 / 8")
             assertEquals(bodyBounds, onNodeWithTag("text-input-rich").fetchSemanticsNode().boundsInRoot)
-            onNodeWithTag("note-search-entry").assertWidthIsEqualTo(36.dp)
+            onNodeWithTag("note-search-entry").assertWidthIsEqualTo(32.dp)
             assertFindToolbar(compact = false)
             onNodeWithTag("note-search-input").performKeyInput { pressKey(Key.Enter) }
             assertCount("2 / 8")

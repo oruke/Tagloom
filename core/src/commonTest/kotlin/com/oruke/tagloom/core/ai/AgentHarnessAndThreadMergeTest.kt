@@ -33,6 +33,7 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 import kotlin.test.Test
+import kotlin.test.assertNull
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -334,6 +335,109 @@ class AgentHarnessAndThreadMergeTest {
         assertTrue(merged.archived)
         assertEquals("2026-11-14T01:08:00Z", merged.lastMessageAt)
         assertEquals(100 + 280 + 520, merged.cumulativeUsage.totalTokens)
+    }
+
+    /** 验证 `AgentThread.boundNoteId` 序列化兼容、老会话归属兜底推断、校验与三方合并。 */
+    @Test
+    fun resolvesAndMergesBoundNoteIdWithLegacyFallback() {
+        val noteA = ObjectId("note-bound-a")
+        val noteB = ObjectId("note-bound-b")
+
+        // 1. 显式持久化 boundNoteId 优先返回
+        val explicitThread = AgentThread(
+            id = ObjectId("thread-explicit"),
+            title = "显式绑定会话",
+            createdAt = "2026-12-13T01:00:00Z",
+            lastMessageAt = "2026-12-13T01:00:00Z",
+            boundNoteId = noteA,
+        )
+        assertEquals(noteA, explicitThread.resolvedBoundNoteId())
+        assertTrue(AgentThreadValidator.validate(explicitThread).isEmpty())
+
+        // 2. 老会话无 boundNoteId，但消息显式引用仅指向单篇笔记 -> 确定性归属该笔记
+        val legacySingleNote = AgentThread(
+            id = ObjectId("thread-legacy-single"),
+            title = "老会话单篇引用",
+            createdAt = "2026-12-13T01:00:00Z",
+            lastMessageAt = "2026-12-13T01:05:00Z",
+            messages = listOf(
+                AgentThreadMessage(
+                    id = "m-1",
+                    role = AiChatRole.USER,
+                    content = "优化这段",
+                    createdAt = "2026-12-13T01:01:00Z",
+                    contextRefs = listOf(
+                        AgentContextRef(
+                            id = "blocks:a",
+                            kind = AgentContextRefKind.BLOCKS,
+                            noteId = noteA,
+                            blockIds = listOf(BlockId("blk-1")),
+                            label = "笔记 A",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(noteA, legacySingleNote.resolvedBoundNoteId())
+
+        // 3. 跨多篇笔记引用或记忆中心无单篇引用 -> 返回 null（通用会话）
+        val multiNoteThread = legacySingleNote.copy(
+            id = ObjectId("thread-legacy-multi"),
+            messages = legacySingleNote.messages + AgentThreadMessage(
+                id = "m-2",
+                role = AiChatRole.USER,
+                content = "再对比另一篇",
+                createdAt = "2026-12-13T01:02:00Z",
+                contextRefs = listOf(
+                    AgentContextRef(id = "note:b", kind = AgentContextRefKind.NOTE, noteId = noteB, label = "笔记 B"),
+                ),
+            ),
+        )
+        assertNull(multiNoteThread.resolvedBoundNoteId())
+        val memoryCenterThread = AgentThread(
+            id = ObjectId("thread-memory-curate"),
+            title = "请先调用 memory_bootstrap 浏览...",
+            createdAt = "2026-12-13T01:00:00Z",
+            lastMessageAt = "2026-12-13T01:05:00Z",
+            messages = listOf(
+                AgentThreadMessage(id = "m-mem", role = AiChatRole.USER, content = "梳理记忆中心", createdAt = "2026-12-13T01:01:00Z"),
+            ),
+        )
+        assertNull(memoryCenterThread.resolvedBoundNoteId())
+
+        // 4. 兼容旧版未含 boundNoteId 字段的加密 JSON 快照（默认反序列化为 null）
+        val legacyJson = """{"schemaVersion":1,"id":"thread-old","title":"历史会话","createdAt":"2026-12-13T01:00:00Z","lastMessageAt":"2026-12-13T01:00:00Z"}"""
+        val decodedLegacy = CanonicalJson.format.decodeFromString(AgentThread.serializer(), legacyJson)
+        assertNull(decodedLegacy.boundNoteId)
+        assertNull(decodedLegacy.resolvedBoundNoteId())
+
+        // 5. 多端三方合并保留单侧更新的 boundNoteId
+        val threadId = ObjectId("thread-merge-bound")
+        val base = AgentThread(
+            id = threadId,
+            title = "初始会话",
+            createdAt = "2026-12-13T01:00:00Z",
+            lastMessageAt = "2026-12-13T01:00:00Z",
+            boundNoteId = null,
+        )
+        val local = base.copy(boundNoteId = noteA)
+        val remote = base.copy(title = "远端标题更新")
+        val c0 = threadChange("mb-0", threadId, "actor-0", 1L, base)
+        val c1 = threadChange("mb-1", threadId, "actor-win", 10L, local, listOf(c0.changeId), ChangeKind.UPDATE)
+        val c2 = threadChange("mb-2", threadId, "actor-and", 20L, remote, listOf(c0.changeId), ChangeKind.UPDATE)
+        val plan = WorkspaceReplicaMergePlanner.plan(
+            local = listOf(threadReplica(c1, local)),
+            remote = listOf(threadReplica(c2, remote)),
+            changes = listOf(c0, c1, c2),
+            mergedAt = "2026-12-13T01:10:00Z",
+        ) { _, _, _, _ -> "unused" }
+        assertTrue(plan.conflicts.isEmpty())
+        val merged = CanonicalJson.format.decodeFromJsonElement(
+            AgentThread.serializer(),
+            plan.objects.single().snapshot.payload,
+        )
+        assertEquals(noteA, merged.boundNoteId)
+        assertEquals("远端标题更新", merged.title)
     }
 
     /** 构造测试用空实现流式端口基类。 */

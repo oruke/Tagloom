@@ -57,6 +57,8 @@ import com.oruke.tagloom.editor.pasteMarkdownAtBlock
 import com.oruke.tagloom.editor.splitBlock
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
+import kotlinx.coroutines.launch
+import com.oruke.tagloom.editor.insertImportedAttachments
 import tagloom.app.shared.generated.resources.editor_block_no_matching_commands
 
 /**
@@ -96,6 +98,19 @@ internal fun EditorRichTextField(
 ) {
     val density = LocalDensity.current
     val linkController = LocalWorkspaceLinks.current
+    val attachments = LocalWorkspaceAttachments.current
+    val fieldScope = androidx.compose.runtime.rememberCoroutineScope()
+    var embedPickerOpen by remember(block.id) { mutableStateOf(false) }
+    val onPickAttachmentAction: (BlockId, Boolean) -> Unit = { targetId, imagesOnly ->
+        if (attachments != null) {
+            fieldScope.launch {
+                val imported = runCatching { attachments.pickAndImportAttachment(imagesOnly) }.getOrNull()
+                if (imported != null) {
+                    state.insertImportedAttachments(targetId, listOf(imported))
+                }
+            }
+        }
+    }
     val richText = block.editableRichText() ?: return
     val modelText = richText.toAnnotatedString()
     val initialSelection = state.selectedBlockRanges().firstOrNull { it.block.id == block.id }
@@ -289,6 +304,8 @@ internal fun EditorRichTextField(
                                         onCursorRequest = onCursorRequest,
                                         onCreateDatabaseBlock = onCreateDatabaseBlock,
                                         onCreateLink = linkController?.let { links -> { id -> links.begin(id) } },
+                                        onPickAttachment = onPickAttachmentAction,
+                                        onPickNoteEmbed = { embedPickerOpen = true },
                                     )
                                     onCommandMenuDismiss()
                                 }
@@ -354,6 +371,9 @@ internal fun EditorRichTextField(
             )
         }
         pastedLinkUrl?.let { url -> LinkPasteChoices(state, block.id, url, { pastedLinkUrl = null }, onCursorRequest) }
+        if (embedPickerOpen) {
+            NoteEmbedTargetPickerDialog(state = state, block = block, onDismiss = { embedPickerOpen = false })
+        }
         TagloomDropdownMenu(
             expanded = showCommandMenu && !tablePickerOpen && pastedLinkUrl == null,
             properties = PopupProperties(focusable = false),
@@ -384,6 +404,8 @@ internal fun EditorRichTextField(
                                 onCursorRequest = onCursorRequest,
                                 onCreateDatabaseBlock = onCreateDatabaseBlock,
                                 onCreateLink = linkController?.let { links -> { id -> links.begin(id) } },
+                                onPickAttachment = onPickAttachmentAction,
+                                onPickNoteEmbed = { embedPickerOpen = true },
                             )
                             onCommandMenuDismiss()
                         }

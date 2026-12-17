@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.editor.extractBlocksQuoteText
+import com.oruke.tagloom.editor.extractSelectedText
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -36,12 +38,14 @@ import tagloom.app.shared.generated.resources.agent_editor_attach_blocks_toast
 import tagloom.app.shared.generated.resources.agent_editor_attach_locked_toast
 import tagloom.app.shared.generated.resources.agent_editor_block_attach_ai
 import tagloom.app.shared.generated.resources.agent_editor_selection_ask_ai
+import tagloom.app.shared.generated.resources.agent_editor_selection_attached_toast
 import tagloom.app.shared.generated.resources.ic_sparkle
 
 /**
  * 渲染编辑器正文选区浮动栏（`SelectionFormattingToolbar`）末尾的 `✦ 询问 / 润色` 快捷挂载按钮。
  *
- * 点击后校验当前笔记有效 `AiAccessPolicy`，将选区覆盖的一个或多个稳定 `BlockId` 挂载至右侧伴随栏并使作曲框直接获焦。
+ * 点击后校验当前笔记有效 `AiAccessPolicy`，精准提取划选文本并在当前会话已有历史消息时自动开启干净新对话，
+ * 仅挂载本次选区引用预览卡并立即聚焦右侧伴随栏作曲框。
  *
  * @param state 当前编辑器状态。
  * @param controller 工作区共享 Agent 控制器。
@@ -55,7 +59,7 @@ internal fun SelectionAskAiButton(
     val blockIds = state.selection.ids.toList()
     if (blockIds.isEmpty()) return
     val lockedToast = stringResource(Res.string.agent_editor_attach_locked_toast)
-    val attachedToast = stringResource(Res.string.agent_editor_attach_blocks_toast, blockIds.size)
+    val selectionToast = stringResource(Res.string.agent_editor_selection_attached_toast)
 
     Box(
         modifier = Modifier
@@ -67,11 +71,14 @@ internal fun SelectionAskAiButton(
     Row(
         modifier = Modifier
             .clickable {
+                val quoted = extractSelectedText(state) ?: extractBlocksQuoteText(state, selectedDoc.id, blockIds)
                 controller.attachBlocksFromEditorQuickAction(
                     noteId = selectedDoc.id,
                     blockIds = blockIds,
                     lockedMessage = lockedToast,
-                    attachedMessage = attachedToast,
+                    attachedMessage = selectionToast,
+                    quotedText = quoted,
+                    startFreshThreadIfNonEmpty = true,
                 )
             }
             .background(
@@ -135,11 +142,14 @@ internal fun BlockMenuAttachToAgentItem(
         modifier = Modifier.testTag("block-menu-attach-agent-${blockId.value}"),
         onClick = {
             onDismissMenu()
+            val quoted = extractBlocksQuoteText(state, selectedDoc.id, targetIds)
             controller.attachBlocksFromEditorQuickAction(
                 noteId = selectedDoc.id,
                 blockIds = targetIds,
                 lockedMessage = lockedToast,
                 attachedMessage = attachedToast,
+                quotedText = quoted,
+                startFreshThreadIfNonEmpty = false,
             )
         },
     )

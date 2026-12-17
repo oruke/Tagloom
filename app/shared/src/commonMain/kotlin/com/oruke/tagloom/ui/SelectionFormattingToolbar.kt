@@ -70,6 +70,7 @@ internal fun SelectionFormattingToolbar(state: TagloomEditorState) {
                 FormatAction(state, "B", InlineMarkTypes.BOLD, FontWeight.Bold)
                 FormatAction(state, "I", InlineMarkTypes.ITALIC)
                 FormatAction(state, "<>", InlineMarkTypes.CODE)
+                FormatAction(state, "fx", InlineMarkTypes.MATH)
                 FormatAction(state, "S", InlineMarkTypes.STRIKETHROUGH)
                 InlineColorMenuAction(
                     state = state,

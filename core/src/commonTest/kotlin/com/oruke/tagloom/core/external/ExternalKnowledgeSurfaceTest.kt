@@ -23,7 +23,7 @@ class ExternalKnowledgeSurfaceTest {
         assertEquals(
             setOf("search_notes", "query_notes", "get_note", "get_block", "get_backlinks", "get_tags", "get_tag_schema",
                 "list_notes", "get_workspace_schema", "get_saved_queries", "get_saved_query", "run_saved_query",
-                "memory_bootstrap", "memory_recall"),
+                "memory_bootstrap", "memory_recall", "list_skills", "read_skill"),
             readTools.mapNotNull(ExternalToolDescriptor::mcpName).toSet(),
         )
 

@@ -68,9 +68,24 @@ internal fun GeneralAppearanceSettingsPane() {
         modifier = Modifier.fillMaxWidth().testTag("settings-general-pane"),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        val hasCustomPanelWidths = appearanceController.preferences.sidebarWidthDp != null ||
+            appearanceController.preferences.companionWidthDp != null ||
+            appearanceController.preferences.hubDiffWidthDp != null
         TagloomSettingsGroup(
             title = stringResource(Res.string.settings_appearance_title),
             subtitle = stringResource(Res.string.settings_appearance_description),
+            trailing = {
+                TextButton(
+                    onClick = { scope.launch { appearanceController.resetPanelWidths() } },
+                    enabled = hasCustomPanelWidths,
+                    modifier = Modifier.testTag("appearance-reset-panel-widths"),
+                ) {
+                    Text(
+                        stringResource(Res.string.settings_layout_reset_button),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            },
         ) {
             TagloomSettingRow(
                 title = stringResource(Res.string.settings_appearance_mode_label),
@@ -81,7 +96,7 @@ internal fun GeneralAppearanceSettingsPane() {
                         ThemeMode.DARK -> Res.string.settings_theme_dark
                     },
                 ),
-                showDivider = false,
+                showDivider = true,
             ) {
                 TagloomSegmentedControl(
                     options = listOf(
@@ -91,6 +106,24 @@ internal fun GeneralAppearanceSettingsPane() {
                     ),
                     selected = appearanceController.preferences.themeMode,
                     onSelect = { mode -> scope.launch { appearanceController.setThemeMode(mode) } },
+                )
+            }
+            val fullWidth = appearanceController.preferences.editorFullWidth
+            TagloomSettingRow(
+                title = stringResource(Res.string.settings_editor_width_label),
+                description = stringResource(
+                    if (fullWidth) Res.string.settings_editor_width_wide_desc
+                    else Res.string.settings_editor_width_standard_desc,
+                ),
+                showDivider = false,
+            ) {
+                TagloomSegmentedControl(
+                    options = listOf(
+                        Triple(false, stringResource(Res.string.editor_width_standard), "editor_width_mode_standard"),
+                        Triple(true, stringResource(Res.string.editor_width_wide), "editor_width_mode_wide"),
+                    ),
+                    selected = fullWidth,
+                    onSelect = { wide -> scope.launch { appearanceController.setEditorFullWidth(wide) } },
                 )
             }
         }

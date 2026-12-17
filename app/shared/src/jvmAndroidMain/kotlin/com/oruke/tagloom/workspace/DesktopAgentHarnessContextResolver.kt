@@ -42,7 +42,24 @@ internal class DesktopAgentHarnessContextResolver(
     private val tagResolver = TagResolver(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
 
     /**
-     * 在持有会话锁的前提下解析 `@` 引用，拦截 `LOCKED` 笔记并按单轮预算组装上下文块与来源候选。
+     * 解析当前编辑器正在查看的笔记轻量定位提示（仅标题、类型、段落总数与标题大纲，严禁塞入整篇正文）。
+     *
+     * 仅严格拦截 `LOCKED` 笔记；对伴随栏当前正打开的 `ALLOW` 与 `REFERENCE_ONLY` 笔记均返回轻量定位提示。
+     *
+     * @param noteId 当前编辑器打开的笔记对象 ID。
+     * @return 紧凑定位提示文本或 `null`。
+     */
+    suspend fun resolveCurrentOpenNoteHintLocked(noteId: ObjectId): String? {
+        if (SystemDatabaseDefinitions.isProtectedSystemPage(noteId)) return null
+        val stored = session.loadActiveNotes().singleOrNull { it.id == noteId } ?: return null
+        val policyResolver = session.loadAiAccessPolicyResolver()
+        val policy = policyResolver.resolveEffectiveNotePolicy(stored.snapshot.payload)
+        if (policy == AiAccessPolicy.LOCKED) return null
+        return DesktopAgentCompactReader.formatLightHint(stored, policyResolver.tags)
+    }
+
+    /**
+     * 在持有会话锁的前提下解析 `@` 与精确划选引用，拦截 `LOCKED` 笔记并采用「短文内联 / 长文大纲指针 + 划选原文直达」策略组装上下文。
      *
      * @param refs 作曲框挂载的引用列表。
      * @param budget 单轮上下文预算。
@@ -64,9 +81,6 @@ internal class DesktopAgentHarnessContextResolver(
         val blockedRefIds = linkedSetOf<String>()
         val sources = mutableListOf<AgentRawSourceCandidate>()
         val sb = StringBuilder()
-        var usedNotes = 0
-        var usedBlocks = 0
-        var truncated = false
 
         for (ref in refs) {
             when (ref.kind) {
@@ -77,39 +91,64 @@ internal class DesktopAgentHarnessContextResolver(
                         blockedRefIds += ref.id
                         continue
                     }
-                    if (usedNotes >= budget.maxNotes || sb.length >= budget.maxCharacters) {
-                        truncated = true
-                        continue
-                    }
                     val note = stored.snapshot.payload
                     val revision = stored.snapshot.header.revision.externalText()
+                    val quoted = ref.quotedText?.trim().orEmpty()
+
+                    // 1. 编辑器精确划选文本：完整直达所选原文片段与笔记/块锚点，彻底杜绝旧 32 段硬裁剪
+                    if (quoted.isNotEmpty()) {
+                        val anchorIds = ref.blockIds.joinToString(",") { it.value }
+                        val anchorPart = if (anchorIds.isNotEmpty()) ", blockIds=$anchorIds" else ""
+                        sb.appendLine("### 精确划选引用：《${note.title}》(noteId=${noteId.value}, revision=$revision$anchorPart)")
+                        sb.appendLine(quoted.take(budget.maxCharacters.coerceAtLeast(8_000)))
+                        sources += AgentRawSourceCandidate(
+                            noteId = noteId,
+                            noteTitle = note.title,
+                            blockId = ref.blockIds.firstOrNull(),
+                            revision = revision,
+                            excerpt = quoted.take(240),
+                        )
+                        continue
+                    }
+
+                    // 2. 整篇 @ 笔记引用：短笔记直接内联紧凑 Markdown，长笔记仅提供元数据与标题大纲，由工具按需分页读取
+                    val isWholeNoteRef = ref.kind == AgentContextRefKind.NOTE &&
+                        ref.blockIds.isEmpty() &&
+                        ref.excludedBlockIds.isEmpty()
+                    if (isWholeNoteRef) {
+                        val inline = DesktopAgentCompactReader.renderShortNoteInlineOrNull(stored)
+                        if (inline != null && sb.length + inline.first.length < budget.maxCharacters) {
+                            sb.appendLine("### 引用笔记：《${note.title}》(noteId=${noteId.value}, revision=$revision)")
+                            sb.appendLine(inline.first)
+                            sources += inline.second
+                        } else {
+                            sb.appendLine("### 引用长笔记（请使用 get_note / search_in_note 按需分页精读全文）：")
+                            sb.appendLine(DesktopAgentCompactReader.formatLightHint(stored, policyResolver.tags))
+                            sources += AgentRawSourceCandidate(noteId, note.title, null, revision, note.title)
+                        }
+                        continue
+                    }
+
+                    // 3. 显式勾选段落集合：输出紧凑带锚点段落
                     val selectedBlocks = selectReferencedBlocks(note.blocks, ref)
-                    usedNotes += 1
-                    sb.appendLine("### 引用笔记：${note.title} (noteId=${noteId.value}, revision=$revision)")
+                    sb.appendLine("### 引用笔记段落：《${note.title}》(noteId=${noteId.value}, revision=$revision)")
                     if (selectedBlocks.isEmpty()) {
                         sources += AgentRawSourceCandidate(noteId, note.title, null, revision, note.title)
                     } else {
+                        val activeIndexById = note.blocks.filterNot(Block::deleted)
+                            .withIndex()
+                            .associate { (idx, blk) -> blk.id to (idx + 1) }
                         for (block in selectedBlocks) {
-                            if (usedBlocks >= budget.maxBlocks || sb.length >= budget.maxCharacters) {
-                                truncated = true
-                                break
-                            }
-                            val text = block.extractPlainText().orEmpty().trim()
-                            if (text.isEmpty()) continue
+                            val idx1 = activeIndexById[block.id] ?: 1
+                            val rendered = DesktopAgentCompactReader.renderAnchoredBlock(idx1, block)
                             val remaining = (budget.maxCharacters - sb.length).coerceAtLeast(0)
-                            if (remaining == 0) {
-                                truncated = true
-                                break
+                            if (remaining <= 0) break
+                            val clipped = if (rendered.length > remaining) rendered.take(remaining) else rendered
+                            sb.appendLine(clipped)
+                            val plain = block.extractPlainText().orEmpty().trim()
+                            if (plain.isNotEmpty()) {
+                                sources += AgentRawSourceCandidate(noteId, note.title, block.id, revision, plain.take(240))
                             }
-                            val clipped = if (text.length > remaining) {
-                                truncated = true
-                                text.take(remaining)
-                            } else {
-                                text
-                            }
-                            usedBlocks += 1
-                            sb.appendLine("- [blockId=${block.id.value}] $clipped")
-                            sources += AgentRawSourceCandidate(noteId, note.title, block.id, revision, clipped)
                         }
                     }
                 }
@@ -125,7 +164,7 @@ internal class DesktopAgentHarnessContextResolver(
                 }
             }
         }
-        return AgentResolvedContextPayload(sb.toString().trim(), sources, blockedRefIds, truncated)
+        return AgentResolvedContextPayload(sb.toString().trim(), sources, blockedRefIds, truncatedByBudget = false)
     }
 
     /**
@@ -149,7 +188,7 @@ internal class DesktopAgentHarnessContextResolver(
         val scopedIds = linkedSetOf<ObjectId>()
         explicitlyCited.forEach { noteId ->
             val stored = activeNotes.firstOrNull { it.id == noteId } ?: return@forEach
-            if (AgentNotePolicyGate.canDiscover(policyResolver.resolveEffectiveNotePolicy(stored.snapshot.payload))) {
+            if (policyResolver.resolveEffectiveNotePolicy(stored.snapshot.payload) != AiAccessPolicy.LOCKED) {
                 scopedIds += noteId
             }
         }

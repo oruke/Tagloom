@@ -1,5 +1,6 @@
 package com.oruke.tagloom.workspace
 
+import com.oruke.tagloom.platform.SelectedAttachmentFile
 import java.nio.file.Path
 
 /** 本地工作区和密文备份的宿主入口；外部 URI 不进入事务层。 */
@@ -29,6 +30,23 @@ interface WorkspaceDocumentAccess {
      * @return 取消时为空，否则为已确认恢复结果。
      */
     suspend fun <T> importBackup(restore: suspend (Path, Path) -> T): T?
+
+    /**
+     * 请求用户选择一个本地图片或文件用于加密导入工作区。
+     *
+     * @param imagesOnly 为 `true` 时优先筛选常见位图格式。
+     * @return 选中文件的内存字节载荷；取消或不支持时返回 null。
+     */
+    suspend fun pickAttachmentFile(imagesOnly: Boolean): SelectedAttachmentFile? = null
+
+    /**
+     * 让用户显式选择导出目标路径并直接写出附件明文字节（不经过系统临时目录）。
+     *
+     * @param suggestedFileName 建议导出文件名。
+     * @param bytes 待写出的完整明文字节。
+     * @return 用户确认并完成写入返回 `true`，取消返回 `false`。
+     */
+    suspend fun saveAttachmentBytes(suggestedFileName: String, bytes: ByteArray): Boolean = false
 }
 
 /**

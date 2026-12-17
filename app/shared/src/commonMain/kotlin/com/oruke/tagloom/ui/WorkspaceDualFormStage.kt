@@ -20,11 +20,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.theme.LocalAppearanceSettings
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
@@ -64,6 +66,8 @@ internal fun WorkspaceDualFormStage(
     editorOrSpecialContent: @Composable (isCompact: Boolean, showNavButton: Boolean, onToggleNav: () -> Unit) -> Unit,
 ) {
     val agentController = LocalWorkspaceAgentHarness.current
+    val appearance = LocalAppearanceSettings.current
+    val layoutScope = rememberCoroutineScope()
     var compactDrawerOpen by remember { mutableStateOf(false) }
 
     val isCompact = maxWidth < 720.dp
@@ -83,12 +87,56 @@ internal fun WorkspaceDualFormStage(
     val showPersistentSidebar = isWide ||
         (isMedium && (!anyRightSplitActive || agentController.mediumSidebarExpandedOverride))
     val showMediumSidebarToggle = isMedium && anyRightSplitActive
+    val showDesktopCompanion = !isCompact && companionSplitActive
+
+    // 扣除分隔条 8.dp 命中槽宽度，保证中间主编辑/主对话区在任意窗口宽度下均保留 >= 360.dp。
+    val dividerAllowanceDp = (if (showPersistentSidebar) 8f else 0f) + (if (showDesktopCompanion) 8f else 0f)
+    val effectiveTotalDp = (maxWidth.value - dividerAllowanceDp)
+        .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_CENTER_STAGE_DP)
+    val tentativeCompanionDp = (
+        appearance.preferences.companionWidthDp
+            ?: if (isWide) WorkspacePaneWidthCalculator.DEFAULT_COMPANION_WIDE_DP
+            else WorkspacePaneWidthCalculator.DEFAULT_COMPANION_MEDIUM_DP
+        ).coerceIn(WorkspacePaneWidthCalculator.MIN_COMPANION_DP, WorkspacePaneWidthCalculator.MAX_COMPANION_DP)
+    val sidebarWidthDp = WorkspacePaneWidthCalculator.resolveSidebarWidth(
+        savedWidthDp = appearance.preferences.sidebarWidthDp,
+        totalWidthDp = effectiveTotalDp,
+        isWide = isWide,
+        companionVisible = showDesktopCompanion,
+        reservedCompanionDp = tentativeCompanionDp,
+    )
+    val companionWidthDp = WorkspacePaneWidthCalculator.resolveCompanionWidth(
+        savedWidthDp = appearance.preferences.companionWidthDp,
+        totalWidthDp = effectiveTotalDp,
+        isWide = isWide,
+        sidebarVisible = showPersistentSidebar,
+        resolvedSidebarDp = sidebarWidthDp,
+    )
+    val sidebarDynamicMaxDp = minOf(
+        WorkspacePaneWidthCalculator.MAX_SIDEBAR_DP,
+        (effectiveTotalDp - WorkspacePaneWidthCalculator.MIN_CENTER_STAGE_DP - if (showDesktopCompanion) companionWidthDp else 0f)
+            .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_SIDEBAR_DP),
+    )
+    val companionDynamicMaxDp = minOf(
+        WorkspacePaneWidthCalculator.MAX_COMPANION_DP,
+        (effectiveTotalDp - WorkspacePaneWidthCalculator.MIN_CENTER_STAGE_DP - if (showPersistentSidebar) sidebarWidthDp else 0f)
+            .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_COMPANION_DP),
+    )
 
     Box(navigationModifier) {
         Row(Modifier.fillMaxSize()) {
             if (showPersistentSidebar) {
-                sidebarContent(Modifier.width(if (isWide) 236.dp else 224.dp)) {}
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                sidebarContent(Modifier.width(sidebarWidthDp.dp)) {}
+                WorkspaceResizableDivider(
+                    currentWidthDp = sidebarWidthDp,
+                    minWidthDp = WorkspacePaneWidthCalculator.MIN_SIDEBAR_DP,
+                    maxWidthDp = sidebarDynamicMaxDp,
+                    dragDirection = +1f,
+                    testTag = "sidebar-resize-divider",
+                    onWidthPreview = appearance::previewSidebarWidth,
+                    onWidthCommit = { width -> layoutScope.launch { appearance.saveSidebarWidth(width) } },
+                    onResetDefault = { layoutScope.launch { appearance.saveSidebarWidth(null) } },
+                )
             }
 
             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface)) {
@@ -171,8 +219,17 @@ internal fun WorkspaceDualFormStage(
                 }
             }
 
-            if (!isCompact && companionSplitActive) {
-                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (showDesktopCompanion) {
+                WorkspaceResizableDivider(
+                    currentWidthDp = companionWidthDp,
+                    minWidthDp = WorkspacePaneWidthCalculator.MIN_COMPANION_DP,
+                    maxWidthDp = companionDynamicMaxDp,
+                    dragDirection = -1f,
+                    testTag = "companion-resize-divider",
+                    onWidthPreview = appearance::previewCompanionWidth,
+                    onWidthCommit = { width -> layoutScope.launch { appearance.saveCompanionWidth(width) } },
+                    onResetDefault = { layoutScope.launch { appearance.saveCompanionWidth(null) } },
+                )
                 AgentCompanionPane(
                     controller = agentController,
                     editorState = state,
@@ -181,7 +238,7 @@ internal fun WorkspaceDualFormStage(
                     isCompactViewport = false,
                     onOpenSettings = onOpenAgentSettings,
                     onSaveEditorChanges = onSaveRequest,
-                    modifier = Modifier.width(if (isWide) 388.dp else 356.dp),
+                    modifier = Modifier.width(companionWidthDp.dp),
                 )
             }
         }
@@ -237,6 +294,7 @@ internal fun WorkspaceDualFormStage(
                     .padding(16.dp)
                     .clickable {
                         agentController.showReturnToAgentPill = false
+                        agentController.suppressCompanionContextSyncOnce = true
                         agentController.companionVisible = true
                     }
                     .testTag("agent-return-pill"),

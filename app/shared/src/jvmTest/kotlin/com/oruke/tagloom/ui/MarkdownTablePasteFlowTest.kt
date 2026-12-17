@@ -89,7 +89,7 @@ class MarkdownTablePasteFlowTest {
                     onNode(hasSetTextAction() and hasText(FINAL_PARAGRAPH)).assertIsDisplayed()
                     onNode(hasSetTextAction() and hasText(EDITED_CELL)).assertIsDisplayed()
 
-                    onNodeWithText("⋯").performClick()
+                    onNodeWithTag("editor-more-button").performClick()
                     onNode(hasText("立即保存", substring = true) and hasClickAction()).performClick()
                     waitUntil(timeoutMillis = 15_000) {
                         onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty()

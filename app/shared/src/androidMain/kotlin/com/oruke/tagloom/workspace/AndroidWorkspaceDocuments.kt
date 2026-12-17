@@ -2,13 +2,17 @@ package com.oruke.tagloom.workspace
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import com.oruke.tagloom.filesystem.AndroidFileSystemEnvironment
+import com.oruke.tagloom.platform.SelectedAttachmentFile
+import com.oruke.tagloom.platform.WorkspaceAttachmentGateway
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -22,7 +26,9 @@ class AndroidWorkspaceDocuments(
     private var owner: ComponentActivity? = null
     /** 密文备份导出选择器。 */
     private var createDocument: ActivityResultLauncher<String>? = null
-    /** 密文备份导入选择器。 */
+    /** 通用附件另存为选择器。 */
+    private var createAttachmentDocument: ActivityResultLauncher<String>? = null
+    /** 密文备份与附件导入选择器。 */
     private var openDocument: ActivityResultLauncher<Array<String>>? = null
     /** 同一宿主只允许一个等待结果的文档请求。 */
     private var pending: CompletableDeferred<Uri?>? = null
@@ -34,6 +40,9 @@ class AndroidWorkspaceDocuments(
     fun attach(activity: ComponentActivity) {
         owner = activity
         createDocument = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+            pending?.complete(it)
+        }
+        createAttachmentDocument = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) {
             pending?.complete(it)
         }
         openDocument = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
@@ -49,8 +58,10 @@ class AndroidWorkspaceDocuments(
         if (owner !== activity) return
         if (!activity.isChangingConfigurations) pending?.complete(null)
         createDocument?.unregister()
+        createAttachmentDocument?.unregister()
         openDocument?.unregister()
         createDocument = null
+        createAttachmentDocument = null
         openDocument = null
         owner = null
     }
@@ -113,6 +124,77 @@ class AndroidWorkspaceDocuments(
             }
         }
     }
+
+    /**
+     * 通过 Android SAF 文档选择器选取图片或文件并在内存中按 20 MB 上限读取。
+     *
+     * @param imagesOnly 为 `true` 时仅筛选图片 MIME 类型，否则允许所有文件类型。
+     * @return 选中文件的内存字节载荷；取消返回 null。
+     */
+    override suspend fun pickAttachmentFile(imagesOnly: Boolean): SelectedAttachmentFile? {
+        val launcher = openDocument ?: return null
+        val mimeFilters = if (imagesOnly) arrayOf("image/*") else arrayOf("*/*")
+        val uri = withContext(Dispatchers.Main) {
+            val deferred = CompletableDeferred<Uri?>()
+            pending = deferred
+            launcher.launch(mimeFilters)
+            deferred.await().also { if (pending === deferred) pending = null }
+        } ?: return null
+
+        return withContext(Dispatchers.IO) {
+            val fileName = resolveDisplayName(uri) ?: if (imagesOnly) "image.png" else "attachment.bin"
+            val mimeType = context.contentResolver.getType(uri) ?: WorkspaceAttachmentGateway.guessMimeType(fileName)
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buf)
+                    if (count < 0) break
+                    total += count
+                    require(total <= WorkspaceAttachmentGateway.MAX_ATTACHMENT_BYTES) {
+                        "单个附件大小不能超过 ${WorkspaceAttachmentGateway.MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB"
+                    }
+                    out.write(buf, 0, count)
+                }
+                out.toByteArray()
+            } ?: return@withContext null
+            if (bytes.isEmpty()) return@withContext null
+            SelectedAttachmentFile(fileName = fileName, mimeType = mimeType, bytes = bytes)
+        }
+    }
+
+    /**
+     * 通过 Android SAF CreateDocument 将解密后的附件字节直接流式写出到用户选择的位置。
+     *
+     * @param suggestedFileName 建议文件名。
+     * @param bytes 附件明文字节。
+     * @return 写出完成返回 `true`，取消返回 `false`。
+     */
+    override suspend fun saveAttachmentBytes(suggestedFileName: String, bytes: ByteArray): Boolean {
+        val launcher = createAttachmentDocument ?: return false
+        val uri = withContext(Dispatchers.Main) {
+            val deferred = CompletableDeferred<Uri?>()
+            pending = deferred
+            launcher.launch(suggestedFileName)
+            deferred.await().also { if (pending === deferred) pending = null }
+        } ?: return false
+
+        return withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                output.write(bytes)
+                output.flush()
+            } ?: error("无法打开目标导出位置")
+            true
+        }
+    }
+
+    /** 从 Android ContentResolver 查询文档显示名称。 */
+    private fun resolveDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
 
     /**
      * 在主线程发起一次可取消的系统文档交互。

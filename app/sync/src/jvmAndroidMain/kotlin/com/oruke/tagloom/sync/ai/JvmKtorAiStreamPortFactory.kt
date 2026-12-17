@@ -11,9 +11,12 @@ object JvmKtorAiStreamPortFactory {
     /**
      * 创建新的流式模型端口实例。
      *
-     * @return 配置了超时保护与禁重定向策略的 [KtorAiStreamPort]。
+     * @param retryPolicy 首字到达前遇到瞬时故障时的短退避重试策略（默认最多重试 2 次）。
+     * @return 配置了超时保护、禁重定向与首字前短退避重试策略的 [KtorAiStreamPort]。
      */
-    fun create(): KtorAiStreamPort = KtorAiStreamPort(
+    fun create(
+        retryPolicy: AiStreamRetryPolicy = AiStreamRetryPolicy.DEFAULT,
+    ): KtorAiStreamPort = KtorAiStreamPort(
         httpClient = HttpClient(CIO) {
             followRedirects = false
             install(HttpTimeout) {
@@ -22,6 +25,7 @@ object JvmKtorAiStreamPortFactory {
                 requestTimeoutMillis = 360_000L
             }
         },
+        retryPolicy = retryPolicy,
     )
 
     /**

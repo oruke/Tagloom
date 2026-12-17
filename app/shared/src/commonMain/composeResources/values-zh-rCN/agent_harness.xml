@@ -180,4 +180,122 @@
     <string name="agent_compaction_auto_subtitle">达到模型上下文 %1$d% 阈值 · 已释放 ~%2$s tok</string>
     <string name="agent_compaction_manual_subtitle">已折叠早期轮次与长工具结果 · 已释放 ~%1$s tok</string>
     <string name="agent_compaction_active_badge">生效游标</string>
+
+    <string name="agent_composer_write_mode_review">审阅</string>
+    <string name="agent_composer_write_mode_auto">自动</string>
+    <string name="agent_composer_write_mode_review_tooltip">写入模式：审阅提案（修改笔记前生成 Diff 待确认）</string>
+    <string name="agent_composer_write_mode_auto_tooltip">写入模式：自动直写（普通笔记修改直接落盘，支持单步一键撤销）</string>
+    <string name="agent_composer_write_mode_disabled_tooltip">无痕会话或纯问答模型仅支持审阅提案</string>
+    <string name="agent_scroll_to_bottom">回到底部</string>
+    <string name="agent_quote_expand">展开</string>
+    <string name="agent_quote_collapse">收起</string>
+    <string name="agent_auto_applied_open">打开</string>
+    <string name="agent_auto_applied_undo">撤销</string>
+    <string name="agent_auto_applied_undone">已撤销</string>
+    <string name="agent_auto_applied_undone_toast">已撤销自动修改并还原快照</string>
+    <string name="agent_editor_selection_attached_toast">已在新对话中引用所选文本</string>
+
+    <string name="agent_proposal_action_quick_apply">一键应用</string>
+    <string name="agent_diff_apply_all">全部应用</string>
+    <string name="agent_diff_apply_single">应用此块</string>
+    <string name="agent_diff_mode_preview">渲染预览</string>
+    <string name="agent_diff_mode_source">源码 Diff</string>
+    <string name="agent_diff_nav_prev">上一处变更</string>
+    <string name="agent_diff_nav_next">下一处变更</string>
+    <string name="agent_diff_nav_counter">变更 %1$d / %2$d</string>
+    <string name="agent_diff_selected_count">已选 %1$d / %2$d 处</string>
+    <string name="agent_diff_expand_unchanged">展开其余 %1$d 段未改动内容</string>
+    <string name="agent_diff_collapse_unchanged">收起未改动内容</string>
+    <string name="agent_diff_kind_title">笔记标题</string>
+    <string name="agent_diff_kind_tag">笔记类型</string>
+    <string name="agent_diff_kind_property">属性更新</string>
+    <string name="agent_diff_kind_replace">替换段落</string>
+    <string name="agent_diff_kind_insert">插入内容</string>
+    <string name="agent_diff_kind_prepend">开头插入</string>
+    <string name="agent_diff_kind_append">末尾追加</string>
+    <string name="agent_diff_kind_remove">移除段落</string>
+    <string name="agent_diff_single_applied_toast">已应用该处修改</string>
+
+    <string name="agent_tooltip_copy_markdown">复制 Markdown</string>
+    <string name="agent_tooltip_append_note">追加到当前笔记</string>
+    <string name="agent_tooltip_save_new_note">存为新笔记（AI 智能整理）</string>
+    <string name="agent_saved_new_note_ai_toast">已由 AI 整理并存为新笔记</string>
+    <string name="agent_saved_new_note_plain_toast">已存为新笔记</string>
+
+    <string name="agent_timeline_thinking_step">深度思考</string>
+    <string name="agent_timeline_parallel_badge">并行 %1$d 项</string>
+    <string name="agent_timeline_summary_thought">已思考</string>
+    <string name="agent_timeline_jump_note_hint">打开笔记</string>
+
+    <string name="agent_organize_button">AI 整理</string>
+    <string name="agent_organize_button_tooltip">使用 AI 智能匹配类型、标签、属性与排版</string>
+    <string name="agent_organize_running">整理中…</string>
+    <string name="agent_organize_no_changes">当前笔记已很规整，暂无整理建议</string>
+    <string name="agent_organize_locked_tooltip">禁读笔记无法使用 AI 整理</string>
+    <string name="agent_organize_banner_apply_meta">一键应用元数据</string>
+    <string name="agent_organize_banner_review">审阅 Diff</string>
+    <string name="agent_organize_banner_dismiss">忽略</string>
+    <string name="agent_organize_applied_toast">已应用 AI 整理结果</string>
+
+    <string name="agent_quote_locate_source">定位原文</string>
+    <string name="agent_quote_locate_tooltip">在编辑器中定位并高亮所引用段落</string>
+    <string name="agent_quote_block_index">第 %1$d 段</string>
+    <string name="agent_quote_blocks_range">共 %1$d 段</string>
+    <string name="agent_quote_selection_tag">划选文本</string>
+    <string name="agent_quote_empty_block_fallback">（空白段落）</string>
+    <string name="agent_quote_code_block_fallback">代码块（%1$s）</string>
+    <string name="agent_quote_table_block_fallback">表格 · %1$s（%2$d 行）</string>
+    <string name="workspace_divider_drag_tooltip">拖拽调整宽度 · 双击恢复默认</string>
+    <string name="editor_width_standard">标准宽</string>
+    <string name="editor_width_wide">宽幅</string>
+    <string name="editor_width_toggle_to_wide_tooltip">切换为宽幅铺满布局</string>
+    <string name="editor_width_toggle_to_standard_tooltip">切换为标准居中阅读宽度</string>
+
+    <string name="agent_proposal_expired_label">已过期提案</string>
+    <string name="agent_proposal_applied_label">已应用修改</string>
+    <string name="agent_proposal_discarded_label">已放弃提案</string>
+    <string name="agent_proposal_expired_badge">已过期</string>
+    <string name="agent_proposal_expired_soft_hint">目标笔记已更新，原提案基准已过期。可基于最新内容重算或复制建议文本。</string>
+    <string name="agent_proposal_missing_soft_hint">目标笔记已移除或不可访问，可复制建议文本后另存。</string>
+    <string name="agent_proposal_dirty_soft_hint">当前笔记存在未保存改动，请先保存或基于最新内容重算。</string>
+    <string name="agent_proposal_compact_meta_blocks">%1$d 项元数据 · %2$d 处块补丁</string>
+    <string name="agent_proposal_compact_meta_only">%1$d 项元数据</string>
+    <string name="agent_proposal_compact_blocks_only">%1$d 处块补丁</string>
+    <string name="agent_proposal_compact_create">新建笔记 · %1$d 项</string>
+    <string name="agent_proposal_compact_applied_count">已应用 %1$s 项</string>
+
+    <string name="agent_error_turn_auth">服务商鉴权失败，请检查本机 API Key 与访问权限。</string>
+    <string name="agent_error_turn_rate_limit">已触发服务商速率或配额限制，请稍后重试或切换模型。</string>
+    <string name="agent_error_turn_invalid_request">请求参数或工具声明被该模型/端点拒绝，请检查协议类型、模型配置或思考档位。</string>
+    <string name="agent_error_turn_not_found">未找到对应的模型 ID 或接口路径，请检查连接地址与模型标识。</string>
+    <string name="agent_error_turn_server">上游模型服务端返回异常，请稍后重试。</string>
+    <string name="agent_error_turn_server_503">上游模型服务暂时过载不可用（503），可稍后重试或切换其他模型。</string>
+    <string name="agent_error_turn_server_gateway">上游网关响应异常，可稍后重试或切换其他模型。</string>
+    <string name="agent_error_turn_timeout">模型响应超时，请稍后重试或在连接设置中调大超时时间。</string>
+    <string name="agent_error_turn_timeout_connect">连接模型端点超时，请检查网络或系统代理配置后重试。</string>
+    <string name="agent_error_turn_timeout_first_byte">等待模型首字响应超时（上游繁忙或思考较久），可重试、切换模型或在连接设置中调大超时。</string>
+    <string name="agent_error_turn_timeout_stream">流式输出中途超时中断，可输入「继续」续接或点击「重试」。</string>
+    <string name="agent_error_turn_network">无法连接模型端点，请检查本机网络或系统代理配置。</string>
+    <string name="agent_error_turn_network_dns">无法解析模型端点域名，请检查连接地址、DNS 或系统代理配置。</string>
+    <string name="agent_error_turn_network_tls">HTTPS 安全连接（TLS）握手失败，请检查代理证书或端点地址。</string>
+    <string name="agent_error_turn_network_refused">模型端点拒绝连接，请确认目标服务已启动且地址端口正确。</string>
+    <string name="agent_error_turn_network_reset">与模型端点的连接意外中断，可点击「重试」或输入「继续」。</string>
+    <string name="agent_error_turn_protocol">远端响应与所选协议格式不匹配，请核对连接协议设置。</string>
+    <string name="agent_error_banner_dismiss">关闭提示</string>
+
+    <string name="agent_msg_action_retry">重试</string>
+    <string name="agent_msg_action_withdraw">撤回</string>
+    <string name="agent_tooltip_retry_turn">撤回本轮改动并按当前模型重新发送</string>
+    <string name="agent_tooltip_withdraw_turn">撤回本轮问答并回滚自动直写改动</string>
+    <string name="agent_turn_withdrawn_toast">已撤回上一轮问答</string>
+    <string name="agent_turn_withdrawn_reverted_toast">已撤回上一轮并还原 %1$d 篇笔记改动</string>
+    <string name="agent_turn_withdrawn_skipped_toast">已撤回上一轮（以下笔记事后有手动修改，已保留：%1$s）</string>
+    <string name="agent_turn_withdrawn_applied_kept_toast">已撤回上一轮（已手动应用的提案改动仍保留：%1$s）</string>
+    <string name="agent_turn_withdraw_failed_toast">无法撤回本轮（可能已压缩或正在生成）</string>
+    <string name="agent_turn_error_continue_hint">可直接输入「继续」承接上下文，或切换模型后点击「重试」。</string>
+
+    <string name="agent_composer_current_note_badge">当前笔记</string>
+    <string name="agent_companion_group_current_note">本篇笔记的会话</string>
+    <string name="agent_companion_group_current_note_empty">本篇暂无历史会话</string>
+    <string name="agent_companion_group_other_threads">其他最近会话</string>
 </resources>

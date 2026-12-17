@@ -47,11 +47,15 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentContextRefKind
+import com.oruke.tagloom.core.ai.AgentWriteMode
 import com.oruke.tagloom.core.ai.AiModelToolsState
 import com.oruke.tagloom.core.ai.AiRetrievalScope
 import com.oruke.tagloom.editor.TagloomEditorState
@@ -61,6 +65,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
 import tagloom.app.shared.generated.resources.agent_composer_attach_context
+import tagloom.app.shared.generated.resources.agent_composer_current_note_badge
 import tagloom.app.shared.generated.resources.agent_composer_placeholder
 import tagloom.app.shared.generated.resources.agent_composer_ref_locked_warning
 import tagloom.app.shared.generated.resources.agent_composer_scope_all
@@ -71,6 +76,11 @@ import tagloom.app.shared.generated.resources.agent_composer_stop
 import tagloom.app.shared.generated.resources.agent_composer_web_search_chat_only
 import tagloom.app.shared.generated.resources.agent_composer_web_search_off
 import tagloom.app.shared.generated.resources.agent_composer_web_search_on
+import tagloom.app.shared.generated.resources.agent_composer_write_mode_auto
+import tagloom.app.shared.generated.resources.agent_composer_write_mode_auto_tooltip
+import tagloom.app.shared.generated.resources.agent_composer_write_mode_disabled_tooltip
+import tagloom.app.shared.generated.resources.agent_composer_write_mode_review
+import tagloom.app.shared.generated.resources.agent_composer_write_mode_review_tooltip
 import tagloom.app.shared.generated.resources.ic_at
 import tagloom.app.shared.generated.resources.ic_close
 import tagloom.app.shared.generated.resources.ic_globe
@@ -93,6 +103,7 @@ internal fun AgentComposerBar(
     savedQueries: List<WorkspaceSavedQuery>,
     enabledModels: List<com.oruke.tagloom.core.ai.AiModelConfig>,
     onOpenSettings: () -> Unit,
+    isCompactViewport: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -119,7 +130,11 @@ internal fun AgentComposerBar(
         AgentNoteBlockSelectorDialog(
             ref = targetRef,
             state = editorState,
-            onConfirm = { updated -> scope.launch { controller.upsertContextRef(updated) } },
+            onConfirm = { updated ->
+                scope.launch {
+                    controller.upsertContextRef(updated.copy(autoAttached = false))
+                }
+            },
             onDismiss = { editingBlockRef = null },
         )
     }
@@ -139,23 +154,47 @@ internal fun AgentComposerBar(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (controller.activeContextRefs.isNotEmpty()) {
-                FlowRow(
+                val quotedRefs = controller.activeContextRefs.filter(AgentContextRefDisplayResolver::shouldRenderAsPreviewCard)
+                val chipRefs = controller.activeContextRefs.filterNot(AgentContextRefDisplayResolver::shouldRenderAsPreviewCard)
+                Column(
                     modifier = Modifier.fillMaxWidth().testTag("agent-composer-ref-row"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    controller.activeContextRefs.forEach { ref ->
+                    quotedRefs.forEach { ref ->
                         val locked = isContextRefLockedInEditor(ref, editorState, controller.blockedRefIds)
-                        ComposerContextRefChip(
-                            ref = ref,
+                        val resolved = AgentContextRefDisplayResolver.resolve(ref, editorState)
+                        AgentQuotePreviewCard(
+                            resolved = resolved,
                             isLocked = locked,
-                            onClick = {
-                                if (!locked && ref.kind == AgentContextRefKind.NOTE) {
-                                    editingBlockRef = ref
-                                }
+                            inBubble = false,
+                            onLocate = if (resolved.canLocate) {
+                                { controller.jumpToContextRef(ref, isCompactViewport) }
+                            } else {
+                                null
                             },
                             onRemove = { scope.launch { controller.removeContextRef(ref.id) } },
                         )
+                    }
+                    if (chipRefs.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            chipRefs.forEach { ref ->
+                                val locked = isContextRefLockedInEditor(ref, editorState, controller.blockedRefIds)
+                                ComposerContextRefChip(
+                                    ref = ref,
+                                    isLocked = locked,
+                                    onClick = {
+                                        if (!locked && ref.kind == AgentContextRefKind.NOTE) {
+                                            editingBlockRef = ref
+                                        }
+                                    },
+                                    onRemove = { scope.launch { controller.removeContextRef(ref.id) } },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -179,7 +218,7 @@ internal fun AgentComposerBar(
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
                             val sendByEnter = !event.isShiftPressed || event.isCtrlPressed || event.isMetaPressed
                             if (sendByEnter && canSend) {
-                                scope.launch { controller.sendMessage() }
+                                scope.launch { controller.sendMessage(backgroundScope = scope) }
                                 return@onPreviewKeyEvent true
                             }
                         }
@@ -319,6 +358,42 @@ internal fun AgentComposerBar(
                     }
                 }
 
+                // 写入模式胶囊：切换普通笔记「审阅提案（REVIEW）」与「自动直写（AUTO_APPLY）」
+                val isIncognito = controller.selectedThreadEntry?.incognito == true
+                val writeModeEditable = !isChatOnly && !isIncognito
+                val isAutoWrite = writeModeEditable && controller.writeMode == AgentWriteMode.AUTO_APPLY
+                val writeModeTooltip = when {
+                    !writeModeEditable -> stringResource(Res.string.agent_composer_write_mode_disabled_tooltip)
+                    isAutoWrite -> stringResource(Res.string.agent_composer_write_mode_auto_tooltip)
+                    else -> stringResource(Res.string.agent_composer_write_mode_review_tooltip)
+                }
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(writeModeTooltip) } },
+                    state = rememberTooltipState(),
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .alpha(if (writeModeEditable) 1f else 0.42f)
+                            .clickable(enabled = writeModeEditable) { controller.toggleWriteMode() }
+                            .testTag("agent-composer-write-mode-button"),
+                        color = if (isAutoWrite) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (isAutoWrite) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isAutoWrite) Res.string.agent_composer_write_mode_auto
+                                else Res.string.agent_composer_write_mode_review,
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+
                 Spacer(Modifier.weight(1f))
 
                 AgentModelThinkingSelector(
@@ -357,7 +432,7 @@ internal fun AgentComposerBar(
                         modifier = Modifier.size(32.dp),
                     ) {
                         IconButton(
-                            onClick = { scope.launch { controller.sendMessage() } },
+                            onClick = { scope.launch { controller.sendMessage(backgroundScope = scope) } },
                             enabled = canSend,
                             modifier = Modifier.size(32.dp).testTag("agent-composer-send-button"),
                         ) {
@@ -380,7 +455,12 @@ internal fun AgentComposerBar(
 }
 
 /**
- * 渲染作曲框顶部单条已挂载 `@` 引用胶囊；若已被设为 `LOCKED` 策略则展示拦截警告样式。
+ * 渲染作曲框顶部单条已挂载 `@` 引用胶囊；自动挂载的当前笔记额外展示「当前笔记」徽标，若策略为 `LOCKED` 则展示拦截警告样式。
+ *
+ * @param ref 引用上下文对象。
+ * @param isLocked 是否命中 `LOCKED` 策略拦截。
+ * @param onClick 点击整篇笔记胶囊打开段落二次勾选的回调。
+ * @param onRemove 点击关闭图标移除该引用的回调。
  */
 @Composable
 private fun ComposerContextRefChip(
@@ -389,10 +469,18 @@ private fun ComposerContextRefChip(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val containerColor = if (isLocked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-    else MaterialTheme.colorScheme.surfaceContainerHigh
+    val containerColor = when {
+        isLocked -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+        ref.autoAttached -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
     val contentColor = if (isLocked) MaterialTheme.colorScheme.onErrorContainer
     else MaterialTheme.colorScheme.onSurface
+    val border = if (!isLocked && ref.autoAttached) {
+        BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+    } else {
+        null
+    }
     val suffix = when {
         isLocked -> " · ${stringResource(Res.string.agent_composer_ref_locked_warning)}"
         ref.excludedBlockIds.isNotEmpty() -> " (-${ref.excludedBlockIds.size})"
@@ -400,17 +488,28 @@ private fun ComposerContextRefChip(
     }
     Surface(
         modifier = Modifier
+            .pointerHoverIcon(PointerIcon.Hand)
             .clickable(enabled = !isLocked && ref.kind == AgentContextRefKind.NOTE, onClick = onClick)
             .testTag("agent-composer-ref-${ref.id}"),
         color = containerColor,
         contentColor = contentColor,
+        border = border,
         shape = MaterialTheme.shapes.small,
     ) {
         Row(
-            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            if (ref.autoAttached && !isLocked) {
+                Text(
+                    text = stringResource(Res.string.agent_composer_current_note_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
             Text(
                 text = "${ref.label}$suffix",
                 style = MaterialTheme.typography.labelSmall,
@@ -422,6 +521,7 @@ private fun ComposerContextRefChip(
                 contentDescription = null,
                 modifier = Modifier
                     .size(14.dp)
+                    .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(onClick = onRemove)
                     .testTag("agent-composer-ref-remove-${ref.id}"),
                 tint = contentColor.copy(alpha = 0.75f),

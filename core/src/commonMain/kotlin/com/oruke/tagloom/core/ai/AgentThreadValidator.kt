@@ -21,6 +21,9 @@ object AgentThreadValidator {
         if (!OPAQUE_ID_REGEX.matches(thread.id.value)) {
             issues += "invalid_thread_id"
         }
+        if (thread.boundNoteId != null && !OPAQUE_ID_REGEX.matches(thread.boundNoteId.value)) {
+            issues += "invalid_bound_note_id"
+        }
         if (thread.title.isBlank() || thread.title.length > MAX_TITLE_LENGTH) {
             issues += "invalid_thread_title"
         }
@@ -40,6 +43,9 @@ object AgentThreadValidator {
             }
             if (message.createdAt.isBlank()) {
                 issues += "blank_message_timestamp"
+            }
+            if (message.errorCode != null && (message.errorCode.isBlank() || message.errorCode.length > MAX_ERROR_CODE_LENGTH)) {
+                issues += "invalid_message_error_code"
             }
             val sourceIndices = mutableSetOf<Int>()
             message.sources.forEach { source ->
@@ -108,6 +114,21 @@ object AgentThreadValidator {
                 }
             }
         }
+        val autoAppliedIds = linkedSetOf<String>()
+        thread.autoAppliedChanges.forEach { change ->
+            if (!OPAQUE_ID_REGEX.matches(change.id)) {
+                issues += "invalid_auto_applied_change_id"
+            }
+            if (!autoAppliedIds.add(change.id)) {
+                issues += "duplicate_auto_applied_change_id"
+            }
+            if (change.messageId !in messageIds) {
+                issues += "dangling_auto_applied_change_message"
+            }
+            if (change.noteTitle.isBlank() || change.committedRevision.isBlank() || change.createdAt.isBlank()) {
+                issues += "invalid_auto_applied_change_metadata"
+            }
+        }
         if (thread.latestContextBreakdown.systemTokens < 0 ||
             thread.latestContextBreakdown.toolsTokens < 0 ||
             thread.latestContextBreakdown.messageTokens < 0
@@ -141,4 +162,7 @@ object AgentThreadValidator {
 
     /** 会话标题最大字符长度上限。 */
     const val MAX_TITLE_LENGTH: Int = 200
+
+    /** 单条助手消息脱敏错误编码最大字符长度上限。 */
+    const val MAX_ERROR_CODE_LENGTH: Int = 96
 }

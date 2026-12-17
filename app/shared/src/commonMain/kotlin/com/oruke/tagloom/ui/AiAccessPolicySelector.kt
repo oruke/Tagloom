@@ -57,7 +57,10 @@ import tagloom.app.shared.generated.resources.agent_policy_ref_only_short
 import tagloom.app.shared.generated.resources.agent_policy_supertag_impact
 import tagloom.app.shared.generated.resources.agent_policy_supertag_section_hint
 import tagloom.app.shared.generated.resources.agent_policy_supertag_section_title
+import tagloom.app.shared.generated.resources.editor_ai_policy_tooltip
 import tagloom.app.shared.generated.resources.ic_lock
+import tagloom.app.shared.generated.resources.ic_shield_alert
+import tagloom.app.shared.generated.resources.ic_shield_check
 
 /**
  * 渲染紧凑的三态 `AiAccessPolicy` 标签徽章，供侧栏、全部笔记与 `@` 选择器共用。
@@ -110,7 +113,10 @@ internal fun AiAccessPolicyBadge(
 }
 
 /**
- * 渲染笔记页头右侧的当前笔记 `AiAccessPolicy` 选择器与继承归因弹层。
+ * 渲染笔记置顶顶栏右侧的当前笔记 `AiAccessPolicy` 纯图标策略按钮与继承归因弹层。
+ *
+ * 通过不同矢量轮廓与语义色调区分三态（`ALLOW` 中性盾勾、`REFERENCE_ONLY` 琥珀受限盾、`LOCKED` 警示锁），
+ * 悬停提示完整展示当前生效策略与继承来源，避免在顶栏堆叠文字胶囊。
  *
  * @param state 编辑器状态。
  * @param document 当前笔记文档。
@@ -131,34 +137,47 @@ internal fun NoteAiAccessPolicyControl(
         AiAccessPolicy.REFERENCE_ONLY -> stringResource(Res.string.agent_policy_header_ref_only)
         AiAccessPolicy.LOCKED -> stringResource(Res.string.agent_policy_header_locked)
     }
-    val chipColor = when (resolved.effectivePolicy) {
-        AiAccessPolicy.ALLOW -> MaterialTheme.colorScheme.surfaceContainerLow
-        AiAccessPolicy.REFERENCE_ONLY -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
-        AiAccessPolicy.LOCKED -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f)
-    }
-    val textColor = when (resolved.effectivePolicy) {
-        AiAccessPolicy.ALLOW -> MaterialTheme.colorScheme.onSurfaceVariant
-        AiAccessPolicy.REFERENCE_ONLY -> MaterialTheme.colorScheme.onTertiaryContainer
-        AiAccessPolicy.LOCKED -> MaterialTheme.colorScheme.onErrorContainer
-    }
     val inheritedNames = resolved.inheritedFromTagIds.mapNotNull { id ->
         state.tagDefinitions.firstOrNull { it.id == id }?.name
     }.ifEmpty { listOf("Note") }.joinToString(" / ")
+    val provenanceText = if (resolved.overriddenOnNote) {
+        stringResource(Res.string.agent_policy_provenance_override)
+    } else {
+        stringResource(Res.string.agent_policy_provenance_inherited, inheritedNames)
+    }
+    val tooltipText = stringResource(Res.string.editor_ai_policy_tooltip, headerLabel, provenanceText)
+    val policyIcon = when (resolved.effectivePolicy) {
+        AiAccessPolicy.ALLOW -> Res.drawable.ic_shield_check
+        AiAccessPolicy.REFERENCE_ONLY -> Res.drawable.ic_shield_alert
+        AiAccessPolicy.LOCKED -> Res.drawable.ic_lock
+    }
+    val isRestricted = resolved.effectivePolicy != AiAccessPolicy.ALLOW
+    val activeBg = when (resolved.effectivePolicy) {
+        AiAccessPolicy.ALLOW -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        AiAccessPolicy.REFERENCE_ONLY -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+        AiAccessPolicy.LOCKED -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+    }
+    val activeFg = when (resolved.effectivePolicy) {
+        AiAccessPolicy.ALLOW -> MaterialTheme.colorScheme.primary
+        AiAccessPolicy.REFERENCE_ONLY -> MaterialTheme.colorScheme.onTertiaryContainer
+        AiAccessPolicy.LOCKED -> MaterialTheme.colorScheme.onErrorContainer
+    }
 
     Box {
-        Surface(
-            modifier = Modifier
-                .clickable { expanded = true }
-                .testTag("note-ai-policy-button"),
-            color = chipColor,
-            contentColor = textColor,
-            shape = MaterialTheme.shapes.small,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Text(
-                text = headerLabel,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
+        EditorTopBarIconButton(
+            tooltip = tooltipText,
+            contentDescription = headerLabel,
+            active = expanded || isRestricted,
+            activeContainerColor = activeBg,
+            activeContentColor = activeFg,
+            onClick = { expanded = true },
+            modifier = Modifier.testTag("note-ai-policy-button"),
+        ) { tint ->
+            Icon(
+                painter = painterResource(policyIcon),
+                contentDescription = null,
+                modifier = Modifier.size(EDITOR_TOP_BAR_ICON_SIZE),
+                tint = tint,
             )
         }
         TagloomDropdownMenu(
@@ -167,11 +186,7 @@ internal fun NoteAiAccessPolicyControl(
         ) {
             Column(Modifier.widthIn(min = 280.dp, max = 340.dp)) {
                 Text(
-                    text = if (resolved.overriddenOnNote) {
-                        stringResource(Res.string.agent_policy_provenance_override)
-                    } else {
-                        stringResource(Res.string.agent_policy_provenance_inherited, inheritedNames)
-                    },
+                    text = provenanceText,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

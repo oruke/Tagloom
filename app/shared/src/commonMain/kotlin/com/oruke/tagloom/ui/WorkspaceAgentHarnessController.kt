@@ -6,9 +6,11 @@ import androidx.compose.runtime.setValue
 import com.oruke.tagloom.core.ai.AgentCitationStatus
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
+import com.oruke.tagloom.core.ai.AgentMutationProposal
 import com.oruke.tagloom.core.ai.AgentProposalStatus
 import com.oruke.tagloom.core.ai.AgentThreadMessage
 import com.oruke.tagloom.core.ai.AgentTurnStage
+import com.oruke.tagloom.core.ai.AgentWriteMode
 import com.oruke.tagloom.core.ai.AiChatRole
 import com.oruke.tagloom.core.ai.AiModelConfig
 import com.oruke.tagloom.core.ai.AiModelToolsState
@@ -20,9 +22,12 @@ import com.oruke.tagloom.core.model.SystemDatabaseDefinitions
 import com.oruke.tagloom.core.model.TagId
 import com.oruke.tagloom.core.workspace.MemoryNoteSchemas
 import com.oruke.tagloom.editor.EditorDocument
+import com.oruke.tagloom.editor.extractBlocksQuoteText
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
+import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
 import com.oruke.tagloom.platform.WorkspaceSavedQuery
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -69,6 +74,21 @@ internal class WorkspaceAgentHarnessController(
     var selectedThreadId: ObjectId? by mutableStateOf(null)
         internal set
 
+    /** 空白未落盘伴随会话草稿预计绑定的归属笔记 ID（通用会话为 `null`）。 */
+    internal var draftBoundNoteId: ObjectId? by mutableStateOf(null)
+
+    /** 用户手动点 `×` 取消「当前笔记」自动引用的目标笔记 ID（切换其他笔记后自动重置）。 */
+    internal var autoAttachDismissedNoteId: ObjectId? by mutableStateOf(null)
+
+    /** 上一次已同步伴随栏归属会话的上下文键（避免同一笔记反复重入冲掉用户手动切换的会话）。 */
+    internal var lastSyncedCompanionContextKey: String? = null
+
+    /** 从引用角标或预览卡跳转至某篇笔记时的一次性同步跳过目标 ID，保留跳转来源会话。 */
+    internal var suppressNextNoteSyncForNoteId: ObjectId? = null
+
+    /** 从全屏工作台或窄屏返回胶囊切回伴随栏时的一次性保留原会话标记。 */
+    internal var suppressCompanionContextSyncOnce: Boolean = false
+
     /** 作曲框草稿输入文本。 */
     var promptDraft: String by mutableStateOf("")
 
@@ -88,8 +108,12 @@ internal class WorkspaceAgentHarnessController(
     var thinkingEffort: AiThinkingEffort by mutableStateOf(AiThinkingEffort.OFF)
         internal set
 
-    /** 当前作曲框选中的检索暴露范围。 */
-    var retrievalScope: AiRetrievalScope by mutableStateOf(AiRetrievalScope.CITED_ONLY)
+    /** 当前作曲框选中的检索暴露范围（默认全工作区允许访问笔记自主探索）。 */
+    var retrievalScope: AiRetrievalScope by mutableStateOf(AiRetrievalScope.ALL_NOTES)
+        internal set
+
+    /** 当前作曲框普通笔记写工具执行模式（审阅 Diff 提案或自动直写 + 一键撤销）。 */
+    var writeMode: AgentWriteMode by mutableStateOf(AgentWriteMode.REVIEW)
         internal set
 
     /** 当前作曲框是否开启统一联网搜索（会话级默认关闭，点亮 🌐 开启）。 */
@@ -140,8 +164,24 @@ internal class WorkspaceAgentHarnessController(
     var compactionBusy: Boolean by mutableStateOf(false)
         internal set
 
+    /** 当前是否正在撤回或重跑最后一轮问答。 */
+    var turnRollbackBusy: Boolean by mutableStateOf(false)
+        internal set
+
     /** 编辑器选区或块手柄快捷挂载触发的瞬时提示文案（如禁读拦截或成功挂载提示）。 */
     var editorToastMessage: String? by mutableStateOf(null)
+        internal set
+
+    /** 编辑页「✦ AI 整理」或保存建议横幅打开的独立待审阅提案（不污染聊天会话列表）。 */
+    var standaloneReviewProposal: AgentMutationProposal? by mutableStateOf(null)
+        internal set
+
+    /** 当前是否正在对笔记执行 AI 智能整理分析。 */
+    var noteOrganizeBusy: Boolean by mutableStateOf(false)
+        internal set
+
+    /** 手动保存后在后台静默生成的元数据整理建议轻横幅（不阻断编辑）。 */
+    var saveOrganizeBanner: WorkspaceNoteOrganizeOutcome? by mutableStateOf(null)
         internal set
 
     private var recentNoteOrder: List<ObjectId> by mutableStateOf(emptyList())
@@ -205,13 +245,27 @@ internal class WorkspaceAgentHarnessController(
             if (workspace.workspaceSessionMarker !== marker) return
             threads = loaded
             loadedForMarker = marker
-            val currentSelected = selectedThreadId?.let { id -> loaded.firstOrNull { it.id == id } }
-                ?: loaded.firstOrNull { !it.thread.archived }
+            val explicitSelected = selectedThreadId?.let { id -> loaded.firstOrNull { it.id == id } }
+            val activeNoteTarget = if (!fullScreenAgentActive) currentCompanionTargetNoteId() else null
+            val currentSelected = explicitSelected ?: if (activeNoteTarget != null) {
+                latestThreadForNote(activeNoteTarget)
+            } else {
+                loaded.firstOrNull { !it.thread.archived }
+            }
             if (currentSelected != null) {
+                draftBoundNoteId = currentSelected.thread.resolvedBoundNoteId()
                 applySelectedThreadToComposer(currentSelected)
                 refreshCitationStatuses(currentSelected)
+            } else if (activeNoteTarget != null) {
+                enterBlankCompanionDraft(boundNoteId = activeNoteTarget)
             } else {
                 selectedModelId = effectiveModel?.id
+                retrievalScope = coerceRetrievalScopeForModel(currentPreferences.defaultScope, effectiveModel)
+                writeMode = AgentWriteMode.REVIEW
+            }
+            if (companionVisible && !fullScreenAgentActive) {
+                markCompanionSyncedToCurrentContext()
+                ensureAutoCurrentNoteRefForCompanion()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -289,6 +343,7 @@ internal class WorkspaceAgentHarnessController(
     suspend fun selectThreadForViewing(threadId: ObjectId, openFullScreen: Boolean) {
         val target = threads.firstOrNull { it.id == threadId } ?: return
         turnErrorCode = null
+        draftBoundNoteId = target.thread.resolvedBoundNoteId()
         applySelectedThreadToComposer(target)
         if (openFullScreen) {
             allNotesPageActive = false
@@ -297,6 +352,8 @@ internal class WorkspaceAgentHarnessController(
             fullScreenAgentActive = true
         } else {
             companionVisible = true
+            markCompanionSyncedToCurrentContext()
+            ensureAutoCurrentNoteRefForCompanion()
         }
         refreshCitationStatuses(target)
     }
@@ -307,15 +364,17 @@ internal class WorkspaceAgentHarnessController(
             fullScreenAgentActive = false
             companionVisible = true
             mediumSidebarExpandedOverride = false
+            // 从全屏对话切回右侧伴随栏时保留当前正在查看的会话，不强行冲掉。
+            suppressCompanionContextSyncOnce = true
+            markCompanionSyncedToCurrentContext()
+            ensureAutoCurrentNoteRefForCompanion()
             return
         }
         companionVisible = !companionVisible
         if (companionVisible) {
             mediumSidebarExpandedOverride = false
             showReturnToAgentPill = false
-            if (selectedThreadEntry == null && activeContextRefs.isEmpty()) {
-                activeContextRefs = defaultCompanionNoteRefs()
-            }
+            syncCompanionThreadStateNow(forceSync = true)
         }
     }
 
@@ -333,6 +392,7 @@ internal class WorkspaceAgentHarnessController(
         incognito: Boolean = false,
         openFullScreen: Boolean = true,
         initialRefs: List<AgentContextRef> = emptyList(),
+        boundNoteId: ObjectId? = if (openFullScreen) null else currentCompanionTargetNoteId(),
     ) {
         val gateway = workspace.gateway.agentHarness ?: return
         workspace.agentSettings.ensureLoaded()
@@ -341,10 +401,16 @@ internal class WorkspaceAgentHarnessController(
             incognito = incognito,
             selectedModelId = model?.id,
             thinkingEffort = coerceThinkingEffortForModel(thinkingEffort, model),
-            retrievalScope = coerceRetrievalScopeForModel(retrievalScope, model),
+            retrievalScope = coerceRetrievalScopeForModel(currentPreferences.defaultScope, model),
             initialContextRefs = initialRefs,
+            writeMode = if (incognito) AgentWriteMode.REVIEW else AgentWriteMode.REVIEW,
+            boundNoteId = boundNoteId,
         )
         threads = listOf(created) + threads.filterNot { it.id == created.id }
+        draftBoundNoteId = boundNoteId
+        if (boundNoteId != null && autoAttachDismissedNoteId == boundNoteId) {
+            autoAttachDismissedNoteId = null
+        }
         applySelectedThreadToComposer(created)
         promptDraft = ""
         turnErrorCode = null
@@ -356,6 +422,8 @@ internal class WorkspaceAgentHarnessController(
             fullScreenAgentActive = true
         } else {
             companionVisible = true
+            markCompanionSyncedToCurrentContext()
+            ensureAutoCurrentNoteRefForCompanion()
         }
     }
 
@@ -388,27 +456,81 @@ internal class WorkspaceAgentHarnessController(
         syncComposerDraftInMemory()
     }
 
-    /** 向当前作曲框添加或更新一条 `@` 上下文引用（仅更新内存草稿，发送完成时随会话统一落盘）。 */
-    fun upsertContextRef(ref: AgentContextRef) {
-        activeContextRefs = if (activeContextRefs.any { it.id == ref.id }) {
-            activeContextRefs.map { if (it.id == ref.id) ref else it }
+    /** 切换当前会话普通笔记写工具执行模式（`审阅提案` / `自动直写`，无痕或纯问答模式强制审阅）。 */
+    fun toggleWriteMode() {
+        val isIncognito = selectedThreadEntry?.incognito == true
+        if (isIncognito || effectiveModel?.toolsState == AiModelToolsState.CHAT_ONLY) {
+            writeMode = AgentWriteMode.REVIEW
         } else {
-            activeContextRefs + ref
+            writeMode = if (writeMode == AgentWriteMode.REVIEW) AgentWriteMode.AUTO_APPLY else AgentWriteMode.REVIEW
         }
         syncComposerDraftInMemory()
     }
 
-    /** 移除一条已挂载的 `@` 上下文引用（仅更新内存草稿）。 */
-    fun removeContextRef(refId: String) {
-        activeContextRefs = activeContextRefs.filterNot { it.id == refId }
-        blockedRefIds = blockedRefIds - refId
+    /** 向当前作曲框添加或更新一条 `@` 上下文引用（仅更新内存草稿，发送完成时随会话统一落盘）。 */
+    fun upsertContextRef(ref: AgentContextRef) {
+        val cleaned = if (!ref.autoAttached && ref.noteId != null) {
+            if (autoAttachDismissedNoteId == ref.noteId) {
+                autoAttachDismissedNoteId = null
+            }
+            activeContextRefs.filterNot { it.autoAttached && it.noteId == ref.noteId && it.id != ref.id }
+        } else {
+            activeContextRefs
+        }
+        activeContextRefs = if (cleaned.any { it.id == ref.id }) {
+            cleaned.map { if (it.id == ref.id) ref else it }
+        } else {
+            cleaned + ref
+        }
         syncComposerDraftInMemory()
     }
 
-    /** 快捷挂载一篇笔记或指定段落列表（同篇多次挂载段落自动合并为 `N 段` 胶囊）。 */
+    /** 移除一条已挂载的 `@` 上下文引用（若取消的是当前笔记自动芯片则在本篇记住取消态，不再强制弹回）。 */
+    fun removeContextRef(refId: String) {
+        val removed = activeContextRefs.firstOrNull { it.id == refId }
+        val targetNoteId = currentCompanionTargetNoteId()
+        if (removed != null && removed.autoAttached && removed.noteId != null && removed.noteId == targetNoteId) {
+            autoAttachDismissedNoteId = removed.noteId
+        }
+        activeContextRefs = activeContextRefs.filterNot { it.id == refId }
+        blockedRefIds = blockedRefIds - refId
+        // 若用户移除的是划选卡片或手动引用且未取消当前笔记自动挂载，自动恢复当前笔记默认芯片。
+        if (removed != null && !removed.autoAttached && removed.noteId == targetNoteId) {
+            ensureAutoCurrentNoteRefForCompanion()
+        } else {
+            syncComposerDraftInMemory()
+        }
+    }
+
+    /** 快捷挂载一篇笔记或指定段落列表（同篇多次挂载段落自动合并并同步提取原文摘录）。 */
     fun attachNoteRef(noteId: ObjectId, title: String, blockIds: List<BlockId> = emptyList()) {
-        activeContextRefs = mergeNoteOrBlocksContextRef(activeContextRefs, noteId, title, blockIds)
+        if (autoAttachDismissedNoteId == noteId) {
+            autoAttachDismissedNoteId = null
+        }
+        val withoutAutoSameNote = activeContextRefs.filterNot { it.autoAttached && it.noteId == noteId }
+        activeContextRefs = mergeNoteOrBlocksContextRef(
+            existing = withoutAutoSameNote,
+            noteId = noteId,
+            title = title,
+            blockIds = blockIds,
+            quoteResolver = { mergedIds -> extractBlocksQuoteText(workspace.editorState, noteId, mergedIds) },
+        )
         syncComposerDraftInMemory()
+    }
+
+    /**
+     * 返回当前作曲框活跃引用中正指向目标文档的稳定段落 ID 集合，供左侧编辑器实时绘制联动引用竖条标记。
+     *
+     * @param documentId 编辑器当前展示的文档 ID。
+     * @return 正被作曲框引用的段落 ID 集合；未伴随展示或无引用时为空集。
+     */
+    fun activeQuotedBlockIdsFor(documentId: ObjectId?): Set<BlockId> {
+        if (documentId == null || activeContextRefs.isEmpty()) return emptySet()
+        return activeContextRefs
+            .asSequence()
+            .filter { it.noteId == documentId && it.blockIds.isNotEmpty() }
+            .flatMap { it.blockIds.asSequence() }
+            .toSet()
     }
 
     /** 挂载笔记类型范围引用（严格不带 `#` 前缀）。 */
@@ -421,9 +543,21 @@ internal class WorkspaceAgentHarnessController(
         upsertContextRef(buildSavedQueryContextRef(queryId, queryName))
     }
 
-    /** 发送当前提问并启动内置 AgentHarness 流式推理；仅在消息完成后更新 `lastMessageAt` 并提升排序。 */
-    suspend fun sendMessage() {
-        val prompt = promptDraft.trim()
+    /**
+     * 发送提问并启动内置 AgentHarness 流式推理；遵循单轮清爽输入语义（发送即清空作曲框且失败绝不强行回填污染输入框），
+     * 并支持由「重试」显式传入 [overridePrompt] 与 [overrideContextRefs] 原样重发而不触碰当前作曲框草稿。
+     *
+     * @param backgroundScope 可选宿主协程作用域，用于在回答结束后异步生成会话标题而不阻塞当前回合收尾。
+     * @param overridePrompt 可选显式覆盖提问文本（用于「重试」重发原提问，不改动输入框草稿）。
+     * @param overrideContextRefs 可选显式覆盖本轮 `@` 上下文引用列表（与 [overridePrompt] 配套使用）。
+     */
+    suspend fun sendMessage(
+        backgroundScope: CoroutineScope? = null,
+        overridePrompt: String? = null,
+        overrideContextRefs: List<AgentContextRef>? = null,
+    ) {
+        val isFromComposer = overridePrompt == null
+        val prompt = (overridePrompt ?: promptDraft).trim()
         if (prompt.isEmpty() || runningThreadId != null) return
         val gateway = workspace.gateway.agentHarness ?: return
         workspace.agentSettings.ensureLoaded()
@@ -431,21 +565,37 @@ internal class WorkspaceAgentHarnessController(
 
         val marker = workspace.workspaceSessionMarker
         turnErrorCode = null
+        val sourceRefs = overrideContextRefs ?: activeContextRefs
+        val refsSnapshot = sourceRefs.filterNot { isContextRefLockedInEditor(it, workspace.editorState, emptySet()) }
+        val effectiveWebSearch = webSearchEnabled && effectiveModel?.toolsState != AiModelToolsState.CHAT_ONLY
+        val effectiveScope = coerceRetrievalScopeForModel(retrievalScope, effectiveModel)
+        val pendingBoundNoteId = if (fullScreenAgentActive) null else (draftBoundNoteId ?: currentCompanionTargetNoteId())
         val targetEntry = selectedThreadEntry ?: gateway.createThread(
             incognito = false,
             selectedModelId = effectiveModel?.id,
             thinkingEffort = thinkingEffort,
-            retrievalScope = retrievalScope,
-            initialContextRefs = activeContextRefs,
+            retrievalScope = effectiveScope,
+            initialContextRefs = emptyList(),
+            writeMode = writeMode,
+            boundNoteId = pendingBoundNoteId,
         ).also { created ->
             threads = listOf(created) + threads
             selectedThreadId = created.id
+            draftBoundNoteId = created.thread.boundNoteId
         }
-        val refsSnapshot = activeContextRefs.filterNot { isContextRefLockedInEditor(it, workspace.editorState, emptySet()) }
-        val effectiveWebSearch = webSearchEnabled && effectiveModel?.toolsState != AiModelToolsState.CHAT_ONLY
+        val effectiveWriteMode = if (targetEntry.incognito || effectiveModel?.toolsState == AiModelToolsState.CHAT_ONLY) {
+            AgentWriteMode.REVIEW
+        } else {
+            writeMode
+        }
+        val activeNoteIdHint = resolveEffectiveActiveNoteIdForTurn(refsSnapshot)
 
-        // 1. 立即乐观上屏本轮用户提问与初始「连接中」进度，彻底消除发送后白屏无反馈的延迟感
-        promptDraft = ""
+        // 1. 立即乐观上屏本轮用户提问；仅当来自作曲框输入时清空草稿与引用（重试场景不触碰用户当前输入）
+        if (isFromComposer) {
+            promptDraft = ""
+            activeContextRefs = emptyList()
+        }
+        blockedRefIds = emptySet()
         runningThreadId = targetEntry.id
         pendingUserMessage = AgentThreadMessage(
             id = "pending-user-${targetEntry.id.value}-${targetEntry.thread.messages.size}",
@@ -485,8 +635,10 @@ internal class WorkspaceAgentHarnessController(
                         contextRefs = refsSnapshot,
                         selectedModelId = effectiveModel?.id ?: selectedModelId,
                         thinkingEffort = thinkingEffort,
-                        retrievalScope = coerceRetrievalScopeForModel(retrievalScope, effectiveModel),
+                        retrievalScope = effectiveScope,
                         webSearchEnabled = effectiveWebSearch,
+                        activeNoteId = activeNoteIdHint,
+                        writeMode = effectiveWriteMode,
                         onProgress = { progress -> progressChannel.trySend(progress) },
                     )
                 } finally {
@@ -496,21 +648,36 @@ internal class WorkspaceAgentHarnessController(
             }
             if (workspace.workspaceSessionMarker !== marker) return
             blockedRefIds = result.output.blockedRefIds
-            activeContextRefs = result.entry.thread.activeContextRefs
+            if (isFromComposer) {
+                activeContextRefs = result.entry.thread.activeContextRefs
+            }
             webSearchEnabled = result.entry.thread.webSearchEnabled
+            writeMode = result.entry.thread.writeMode
             threads = (listOf(result.entry) + threads.filterNot { it.id == result.entry.id }).sortedWith(
                 compareByDescending<WorkspaceAgentThreadEntry> { it.thread.lastMessageAt }
                     .thenByDescending { it.thread.createdAt }
                     .thenBy { it.id.value },
             )
             selectedThreadId = result.entry.id
+            ensureAutoCurrentNoteRefForCompanion()
+            if (result.output.autoAppliedChanges.isNotEmpty()) {
+                workspace.refreshConfirmedWorkspace()
+            }
             refreshCitationStatuses(result.entry)
+            if (result.output.shouldGenerateTitle && backgroundScope != null) {
+                val targetId = result.entry.id
+                val expectedTitle = result.entry.thread.title
+                backgroundScope.launch {
+                    generateThreadTitleInBackground(targetId, expectedTitle, marker)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            // 仅在调用前置校验或守护进程 RPC 异常导致未能落盘消息时在顶部横幅展示，绝不把草稿与引用强行回填输入框
             if (workspace.workspaceSessionMarker === marker) {
-                promptDraft = prompt
-                turnErrorCode = "turn_failed"
+                turnErrorCode = classifyAgentTurnError(error)
+                ensureAutoCurrentNoteRefForCompanion()
             }
         } finally {
             progressChannel.close()
@@ -522,6 +689,11 @@ internal class WorkspaceAgentHarnessController(
         }
     }
 
+    /** 关闭顶部脱敏错误提示横幅。 */
+    fun dismissTurnError() {
+        turnErrorCode = null
+    }
+
     /** 用户主动点击红色方块停止当前流式生成。 */
     fun stopGeneration() {
         workspace.gateway.agentHarness?.stopActiveTurn(runningThreadId)
@@ -529,18 +701,24 @@ internal class WorkspaceAgentHarnessController(
 
     /** 在工作区锁定时彻底销毁内存中的会话列表、无痕草稿与流式进度。 */
     fun clear() {
-        fullScreenAgentActive = false; allNotesPageActive = false; companionVisible = false
+        fullScreenAgentActive = false; allNotesPageActive = false; memoryCenterPageActive = false; companionVisible = false
         mediumSidebarExpandedOverride = false; historyDialogOpen = false; showReturnToAgentPill = false
         threads = emptyList(); selectedThreadId = null; promptDraft = ""
+        draftBoundNoteId = null; autoAttachDismissedNoteId = null
+        lastSyncedCompanionContextKey = null; suppressNextNoteSyncForNoteId = null
+        suppressCompanionContextSyncOnce = false
         activeContextRefs = emptyList(); blockedRefIds = emptySet(); selectedModelId = null
-        thinkingEffort = AiThinkingEffort.OFF; retrievalScope = AiRetrievalScope.CITED_ONLY; webSearchEnabled = false
+        thinkingEffort = AiThinkingEffort.OFF; retrievalScope = AiRetrievalScope.ALL_NOTES
+        writeMode = AgentWriteMode.REVIEW; webSearchEnabled = false
         runningThreadId = null; pendingUserMessage = null; liveProgress = null; citationStatuses = emptyMap()
         highlightedCitation = null; turnErrorCode = null; activeReviewProposalId = null
         proposalBusy = false; proposalNoticeCode = null; composerFocusVersion = 0
-        compactionBusy = false; editorToastMessage = null; recentNoteOrder = emptyList(); loadedForMarker = null
+        compactionBusy = false; turnRollbackBusy = false; editorToastMessage = null
+        standaloneReviewProposal = null; noteOrganizeBusy = false; saveOrganizeBanner = null
+        recentNoteOrder = emptyList(); loadedForMarker = null
     }
 
-    /** 将选中会话的模型、思考、检索范围与活跃草稿引用同步至作曲框。 */
+    /** 将选中会话的模型、思考、检索范围、写模式与活跃草稿引用同步至作曲框。 */
     internal fun applySelectedThreadToComposer(entry: WorkspaceAgentThreadEntry) {
         selectedThreadId = entry.id
         if (activeReviewProposalId != null &&
@@ -553,16 +731,42 @@ internal class WorkspaceAgentHarnessController(
         selectedModelId = model?.id ?: entry.thread.selectedModelId
         thinkingEffort = coerceThinkingEffortForModel(entry.thread.thinkingEffort, model)
         retrievalScope = coerceRetrievalScopeForModel(entry.thread.retrievalScope, model)
+        writeMode = if (entry.incognito || model?.toolsState == AiModelToolsState.CHAT_ONLY) {
+            AgentWriteMode.REVIEW
+        } else {
+            entry.thread.writeMode
+        }
         webSearchEnabled = entry.thread.webSearchEnabled && model?.toolsState != AiModelToolsState.CHAT_ONLY
         activeContextRefs = entry.thread.activeContextRefs
     }
 
-    /** 原位更新会话条目而不改变列表顺序。 */
+    /** 原位更新会话条目而不改变列表顺序；若当前打开的旧 Diff 审阅提案已结案或降级为历史过期态，则自动退出审阅避免滞留。 */
     internal fun replaceThreadInPlace(updated: WorkspaceAgentThreadEntry) {
         threads = threads.map { if (it.id == updated.id) updated else it }
+        val reviewingId = activeReviewProposalId
+        if (reviewingId != null && updated.id == selectedThreadId) {
+            val activeProp = updated.thread.proposals.firstOrNull { it.id == reviewingId }
+            val shouldCloseReview = activeProp == null ||
+                activeProp.status != AgentProposalStatus.PENDING ||
+                resolveProposalDisplayMode(
+                    proposal = activeProp,
+                    conflict = evaluateProposalConflict(activeProp),
+                    threadMessages = updated.thread.messages,
+                    threadProposals = updated.thread.proposals,
+                    isStreaming = false,
+                    hasPendingUserTurn = pendingUserMessageForSelected != null,
+                ) == AgentProposalDisplayMode.EXPIRED_COLLAPSED
+            if (shouldCloseReview) {
+                activeReviewProposalId = null
+                proposalNoticeCode = null
+            }
+        }
     }
 
-    /** 在内存中同步当前会话的作曲框模型、思考强度、检索范围与草稿引用，零磁盘写入且保持 `lastMessageAt` 不变。 */
+    /** 供同包扩展函数触发内存草稿同步。 */
+    internal fun syncComposerDraftPublic() = syncComposerDraftInMemory()
+
+    /** 在内存中同步当前会话的作曲框模型、思考强度、检索范围、写模式与草稿引用，零磁盘写入且保持 `lastMessageAt` 不变。 */
     private fun syncComposerDraftInMemory() {
         val current = selectedThreadEntry ?: return
         replaceThreadInPlace(
@@ -571,6 +775,7 @@ internal class WorkspaceAgentHarnessController(
                     selectedModelId = selectedModelId,
                     thinkingEffort = thinkingEffort,
                     retrievalScope = retrievalScope,
+                    writeMode = writeMode,
                     webSearchEnabled = webSearchEnabled,
                     activeContextRefs = activeContextRefs,
                 ),

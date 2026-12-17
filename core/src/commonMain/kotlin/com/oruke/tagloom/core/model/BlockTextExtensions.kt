@@ -18,6 +18,21 @@ fun Block.extractPlainText(includeAttachmentFileName: Boolean = true): String? {
             add(value.caption.plainText)
         }.filter(String::isNotBlank).joinToString(separator = " ")
         is TabBlockContent -> value.title.plainText
+        is CalloutBlockContent -> value.title.plainText
+        is DiagramBlockContent -> buildList {
+            add(value.caption.plainText)
+            add(value.source)
+        }.filter(String::isNotBlank).joinToString(separator = "\n")
+        is MathBlockContent -> buildList {
+            add(value.caption.plainText)
+            add(value.expression)
+        }.filter(String::isNotBlank).joinToString(separator = "\n")
+        is CodeDiffBlockContent -> buildList {
+            value.beforeLabel?.takeIf(String::isNotBlank)?.let(::add)
+            value.afterLabel?.takeIf(String::isNotBlank)?.let(::add)
+            add(value.before)
+            add(value.after)
+        }.filter(String::isNotBlank).joinToString(separator = "\n")
         is BaseTableBlockContent -> buildList {
             add(value.title.plainText)
             addAll(value.columns.filterNot(BaseTableColumn::deleted).map { column -> column.name.plainText })
@@ -49,6 +64,9 @@ fun Block.richTextOrNull(): RichText? {
         is TodoBlockContent -> value.richText
         is AttachmentBlockContent -> value.caption
         is TabBlockContent -> value.title
+        is CalloutBlockContent -> value.title
+        is DiagramBlockContent -> value.caption
+        is MathBlockContent -> value.caption
         else -> null
     }
 }

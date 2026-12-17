@@ -157,6 +157,22 @@ internal fun TagloomWorkspaceScreen(
     )
     val document = state.selectedDocument
     val noteSearch = remember(document?.id) { NoteSearchState(state) }
+    LaunchedEffect(
+        agentController,
+        state.selectedDocumentId,
+        document?.note?.title,
+        document?.note?.aiAccessPolicy,
+        document?.note?.directTagIds,
+        agentController?.companionVisible,
+        agentController?.fullScreenAgentActive,
+        agentController?.allNotesPageActive,
+        agentController?.memoryCenterPageActive,
+        agentController?.threads,
+    ) {
+        if (agentController != null && agentController.available && agentController.companionVisible) {
+            agentController.syncCompanionThreadForCurrentContext()
+        }
+    }
     val workspaceFocus = remember { FocusRequester() }
     val closeNoteSearch = { noteSearch.close(); workspaceFocus.requestFocus(); Unit }
 

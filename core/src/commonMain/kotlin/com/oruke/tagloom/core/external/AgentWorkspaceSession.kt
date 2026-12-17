@@ -39,8 +39,10 @@ interface AgentWorkspaceSession {
     suspend fun execute(prepared: AgentPreparedToolCall, confirmation: AgentConfirmationEvidence?): AgentToolResult
 }
 
-/** 携带可以对外显示的稳定业务失败码；禁止附带底层异常文本或业务内容。 */
+/** 携带可以对外显示的稳定业务失败码；可选 [diagnosticDetail] 仅允许承载不含业务明文与凭据的 Schema 路径自修正提示。 */
 class ExternalCallException(
     /** 输入校验、对象缺失、版本冲突或锁定的机器可读原因。 */
     val code: String,
+    /** 可选脱敏结构诊断信息（如 `blocks[0].content._contentType` 校验路径提示），绝不包含笔记明文或凭据。 */
+    val diagnosticDetail: String? = null,
 ) : IllegalStateException(code)

@@ -220,6 +220,20 @@ sealed interface AiStreamEvent {
     ) : AiStreamEvent
 
     /**
+     * 首字到达前遇到瞬时过载、限流或网络断连时发出的短退避重试通知（尚未向调用方输出任何正文或工具调用）。
+     */
+    data class Retrying(
+        /** 即将执行的第几次重试（从 `1` 开始）。 */
+        val attempt: Int,
+        /** 本轮允许的最大自动重试次数。 */
+        val maxAttempts: Int,
+        /** 本次重试前的退避等待毫秒数。 */
+        val delayMillis: Long,
+        /** 触发本次重试的脱敏原因编码（如 `http_503_UNAVAILABLE`、`connect_timeout`）。 */
+        val reasonCode: String,
+    ) : AiStreamEvent
+
+    /**
      * 整轮流式响应正常收尾，携带最终累计的精确 Token `usage` 与结束原因。
      */
     data class Completed(
@@ -273,6 +287,7 @@ enum class AiErrorKind {
  * @param kind 稳定错误分类。
  * @param statusCode 可选 HTTP 状态码。
  * @param diagnosticCode 稳定的简短诊断编码，不含敏感载荷。
+ * @param retryAfterMillis 可选由上游 `Retry-After` 响应头解析出的建议重试退避毫秒数。
  */
 class AiProviderException(
     /** 稳定错误分类。 */
@@ -281,6 +296,8 @@ class AiProviderException(
     val statusCode: Int? = null,
     /** 不含密钥或笔记明文的简短诊断标识。 */
     val diagnosticCode: String = kind.name.lowercase(),
+    /** 可选由上游 `Retry-After` 响应头解析出的建议等待毫秒数。 */
+    val retryAfterMillis: Long? = null,
 ) : RuntimeException(diagnosticCode)
 
 /**

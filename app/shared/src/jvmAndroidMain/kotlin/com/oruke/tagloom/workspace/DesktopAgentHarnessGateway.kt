@@ -6,8 +6,10 @@ import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarness
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
 import com.oruke.tagloom.core.ai.AgentHarnessTurnInput
+import com.oruke.tagloom.core.ai.AgentMutationProposal
 import com.oruke.tagloom.core.ai.AgentSourceEntry
 import com.oruke.tagloom.core.ai.AgentThread
+import com.oruke.tagloom.core.ai.AgentWriteMode
 import com.oruke.tagloom.core.ai.AiAuthMode
 import com.oruke.tagloom.core.ai.AiProviderConnection
 import com.oruke.tagloom.core.ai.AiRetrievalScope
@@ -21,12 +23,17 @@ import com.oruke.tagloom.platform.WorkspaceAgentHarnessGateway
 import com.oruke.tagloom.platform.WorkspaceAgentProposalCommitOutcome
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceAgentTurnResult
+import com.oruke.tagloom.platform.WorkspaceAgentTurnRollbackOutcome
+import com.oruke.tagloom.platform.WorkspaceNote
+import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
+import com.oruke.tagloom.platform.WorkspaceSaveAssistantNoteOutcome
 import com.oruke.tagloom.sync.ai.KtorAiStreamPort
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,6 +97,8 @@ internal class DesktopAgentHarnessGateway(
         retrievalScope: AiRetrievalScope,
         initialContextRefs: List<AgentContextRef>,
         initialTitle: String,
+        writeMode: AgentWriteMode,
+        boundNoteId: ObjectId?,
     ): WorkspaceAgentThreadEntry = withContext(Dispatchers.IO) {
         val session = ensureSessionBound()
         val config = session.loadWorkspaceConfig()?.payload ?: WorkspaceConfig()
@@ -103,9 +112,11 @@ internal class DesktopAgentHarnessGateway(
             createdAt = now,
             lastMessageAt = now,
             archived = false,
+            boundNoteId = boundNoteId,
             selectedModelId = resolvedModelId,
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
+            writeMode = if (incognito) AgentWriteMode.REVIEW else writeMode,
             activeContextRefs = initialContextRefs,
         )
         if (incognito) {
@@ -130,6 +141,7 @@ internal class DesktopAgentHarnessGateway(
         thinkingEffort: AiThinkingEffort?,
         retrievalScope: AiRetrievalScope?,
         activeContextRefs: List<AgentContextRef>?,
+        writeMode: AgentWriteMode?,
     ): WorkspaceAgentThreadEntry = withContext(Dispatchers.IO) {
         val session = ensureSessionBound()
         val memoryExisting = incognitoThreads[threadId]
@@ -143,6 +155,7 @@ internal class DesktopAgentHarnessGateway(
                 thinkingEffort = thinkingEffort,
                 retrievalScope = retrievalScope,
                 activeContextRefs = activeContextRefs,
+                writeMode = if (writeMode != null) AgentWriteMode.REVIEW else null,
             )
             incognitoThreads[threadId] = updated
             return@withContext WorkspaceAgentThreadEntry(updated, incognito = true, revision = null)
@@ -157,6 +170,7 @@ internal class DesktopAgentHarnessGateway(
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
             activeContextRefs = activeContextRefs,
+            writeMode = writeMode,
         )
         if (updated == snapshot.payload) {
             return@withContext WorkspaceAgentThreadEntry(snapshot.payload, incognito = false, revision = snapshot.header.revision)
@@ -189,6 +203,8 @@ internal class DesktopAgentHarnessGateway(
         thinkingEffort: AiThinkingEffort,
         retrievalScope: AiRetrievalScope,
         webSearchEnabled: Boolean,
+        activeNoteId: ObjectId?,
+        writeMode: AgentWriteMode?,
         onProgress: (AgentHarnessProgress) -> Unit,
     ): WorkspaceAgentTurnResult = withContext(Dispatchers.IO) {
         require(userPrompt.isNotBlank()) { "agent-empty-prompt" }
@@ -215,11 +231,13 @@ internal class DesktopAgentHarnessGateway(
         } else {
             null
         }
+        val resolvedWriteMode = if (isIncognito) AgentWriteMode.REVIEW else (writeMode ?: initialThread.writeMode)
 
         val preparedThread = initialThread.copy(
             selectedModelId = model.id,
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
+            writeMode = resolvedWriteMode,
             webSearchEnabled = webSearchEnabled,
             activeContextRefs = contextRefs,
         )
@@ -249,6 +267,8 @@ internal class DesktopAgentHarnessGateway(
                     webSearchEnabled = webSearchEnabled,
                     resolvedWebSearchApiKey = resolvedWebSearchApiKey,
                     isIncognito = isIncognito,
+                    activeNoteId = activeNoteId,
+                    writeMode = resolvedWriteMode,
                 ),
                 workspacePort = DesktopAgentHarnessWorkspaceAdapter(session, onMutation = onThreadCommitted),
                 onProgress = onProgress,
@@ -257,16 +277,19 @@ internal class DesktopAgentHarnessGateway(
             activeTurn.compareAndSet(turnHandle, null)
         }
 
-        // 保留本轮校验通过的活跃 @ 引用（自动压缩与后续追问继续携带，直至用户手动移除或策略收紧拦截）。
+        // 单轮发送附件语义：本轮实际引用已随 userMessage 持久化，会话活跃引用已自动清空；
+        // 手动点「停止」取消在途协程时，落盘必须切入 NonCancellable，防止已生成正文与轨迹在最后一步因协程已取消而被丢弃。
         val persistedThread = output.updatedThread
-        val finalEntry = if (isIncognito) {
-            incognitoThreads[threadId] = persistedThread
-            WorkspaceAgentThreadEntry(persistedThread, incognito = true, revision = null)
-        } else {
-            val latestSession = ensureSessionBound()
-            val saved = latestSession.saveAgentThread(persistedThread)
-            onThreadCommitted()
-            WorkspaceAgentThreadEntry(saved.payload, incognito = false, revision = saved.header.revision)
+        val finalEntry = withContext(NonCancellable) {
+            if (isIncognito) {
+                incognitoThreads[threadId] = persistedThread
+                WorkspaceAgentThreadEntry(persistedThread, incognito = true, revision = null)
+            } else {
+                val latestSession = ensureSessionBound()
+                val saved = latestSession.saveAgentThread(persistedThread)
+                onThreadCommitted()
+                WorkspaceAgentThreadEntry(saved.payload, incognito = false, revision = saved.header.revision)
+            }
         }
         WorkspaceAgentTurnResult(
             entry = finalEntry,
@@ -345,15 +368,75 @@ internal class DesktopAgentHarnessGateway(
     }
 
     /**
-     * 在单次 `TransactionCoordinator` 原子确认点中同时提交所选笔记修改与会话提案 `APPLIED` 状态。
+     * 在单次 `TransactionCoordinator` 原子确认点中同时提交所选（或全部）笔记修改与会话提案 `APPLIED` 状态。
      */
     override suspend fun applyProposal(
         threadId: ObjectId,
         proposalId: String,
+        applyAll: Boolean,
     ): WorkspaceAgentProposalCommitOutcome = withContext(Dispatchers.IO) {
         val session = ensureSessionBound()
         DesktopAgentProposalService(session, incognitoThreads, onThreadCommitted)
-            .applyProposal(threadId, proposalId)
+            .applyProposal(threadId, proposalId, applyAll)
+    }
+
+    /**
+     * 立即原子应用提案中的单个变更项，并按剩余项情况完结或推进提案基准版本。
+     */
+    override suspend fun applyProposalItem(
+        threadId: ObjectId,
+        proposalId: String,
+        itemId: String,
+    ): WorkspaceAgentProposalCommitOutcome = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentProposalService(session, incognitoThreads, onThreadCommitted)
+            .applyProposalItem(threadId, proposalId, itemId)
+    }
+
+    /**
+     * 将助手回复 Markdown 经 AI 自动分类、补属性与优化排版后存为新笔记（不可用时静默降级）。
+     */
+    override suspend fun saveAssistantMarkdownAsNewNote(
+        markdown: String,
+        fallbackTitle: String,
+    ): WorkspaceSaveAssistantNoteOutcome = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentNoteOrganizeService(
+            session = session,
+            apiKeyStore = apiKeyStore,
+            streamPort = streamPort,
+            onCommitted = onThreadCommitted,
+        ).saveAssistantMarkdownAsNewNote(markdown, fallbackTitle)
+    }
+
+    /**
+     * 对目标笔记执行零落盘 AI 整理分析，生成细粒度可审阅提案。
+     */
+    override suspend fun organizeNoteAsProposal(
+        noteId: ObjectId,
+        allowStyleOptimization: Boolean,
+        backgroundSilent: Boolean,
+    ): WorkspaceNoteOrganizeOutcome? = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentNoteOrganizeService(
+            session = session,
+            apiKeyStore = apiKeyStore,
+            streamPort = streamPort,
+            onCommitted = onThreadCommitted,
+        ).organizeNoteAsProposal(noteId, allowStyleOptimization, backgroundSilent)
+    }
+
+    /**
+     * 原子提交编辑页 AI 整理或保存建议产生的独立待审阅提案。
+     */
+    override suspend fun applyStandaloneProposal(
+        proposal: AgentMutationProposal,
+        onlyItemId: String?,
+        applyAll: Boolean,
+    ): WorkspaceNote = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentProposalService(session, incognitoThreads, onThreadCommitted)
+            .applyStandaloneProposal(proposal, onlyItemId, applyAll)
     }
 
     /**
@@ -420,6 +503,51 @@ internal class DesktopAgentHarnessGateway(
     }
 
     /**
+     * 在首轮对话完成后异步调用轻量模型生成会话标题，不改动 `lastMessageAt`，绝不覆盖用户手动重命名。
+     */
+    override suspend fun generateThreadTitle(
+        threadId: ObjectId,
+        expectedCurrentTitle: String?,
+    ): WorkspaceAgentThreadEntry = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentTitleService(
+            session = session,
+            apiKeyStore = apiKeyStore,
+            streamPort = streamPort,
+            incognitoThreads = incognitoThreads,
+            onCommitted = onThreadCommitted,
+        ).generateAndApplyTitle(threadId, expectedCurrentTitle)
+    }
+
+    /**
+     * 对 `AUTO_APPLY` 模式下直接落盘的普通笔记写入记录执行单步原子一键撤销。
+     */
+    override suspend fun undoAutoAppliedChange(
+        threadId: ObjectId,
+        changeId: String,
+    ): WorkspaceAgentThreadEntry = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentAutoApplyService(
+            session = session,
+            contextResolver = DesktopAgentHarnessContextResolver(session),
+            onCommitted = onThreadCommitted,
+        ).undoAutoAppliedChange(threadId, changeId, incognitoThreads)
+    }
+
+    /**
+     * 撤回指定会话的最后一轮问答并按冲突保护规则回滚本轮 `AUTO_APPLY` 直写笔记改动。
+     */
+    override suspend fun rollbackLastTurn(
+        threadId: ObjectId,
+    ): WorkspaceAgentTurnRollbackOutcome = withContext(Dispatchers.IO) {
+        val session = ensureSessionBound()
+        DesktopAgentTurnRollbackService(
+            session = session,
+            onCommitted = onThreadCommitted,
+        ).rollbackLastTurn(threadId, incognitoThreads)
+    }
+
+    /**
      * 在工作区锁定或主密钥轮换关闭会话时立即中断在途 HTTP/SSE 流，并清空全部无痕会话内存。
      */
     fun cancelAndClearSessionState() {
@@ -477,12 +605,14 @@ internal class DesktopAgentHarnessGateway(
         thinkingEffort: AiThinkingEffort?,
         retrievalScope: AiRetrievalScope?,
         activeContextRefs: List<AgentContextRef>?,
+        writeMode: AgentWriteMode?,
     ): AgentThread = current.copy(
         title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
         archived = archived ?: current.archived,
         selectedModelId = if (updateSelectedModel) selectedModelId else current.selectedModelId,
         thinkingEffort = thinkingEffort ?: current.thinkingEffort,
         retrievalScope = retrievalScope ?: current.retrievalScope,
+        writeMode = writeMode ?: current.writeMode,
         activeContextRefs = activeContextRefs ?: current.activeContextRefs,
     )
 }

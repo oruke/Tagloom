@@ -79,10 +79,12 @@
     <string name="agent_pref_retain_percent_label">Retained recent turns (% of context window, 8–40)</string>
     <string name="agent_pref_default_model_label">Default model</string>
     <string name="agent_pref_default_model_none">Auto (first enabled model)</string>
+    <string name="agent_pref_title_model_label">Title generation model</string>
+    <string name="agent_pref_title_model_follow">Follow active chat model</string>
     <string name="agent_pref_default_scope_label">Default retrieval scope</string>
     <string name="agent_scope_referenced_only">Referenced context only</string>
     <string name="agent_scope_all_notes">All workspace notes</string>
-    <string name="agent_pref_max_tool_rounds_label">Max tool rounds per turn (1–16)</string>
+    <string name="agent_pref_max_tool_rounds_label">Max tool steps per turn (0 = unlimited)</string>
     <string name="agent_pref_max_notes_label">Max notes read per round (1–32)</string>
     <string name="agent_pref_max_blocks_label">Max blocks read per round (4–128)</string>
     <string name="agent_pref_save">Save preferences</string>
@@ -117,6 +119,10 @@
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
+    <string name="settings_editor_width_label">Editor reading width</string>
+    <string name="settings_editor_width_standard_desc">Standard centered reading column for focused writing.</string>
+    <string name="settings_editor_width_wide_desc">Full-width layout that expands smoothly as you resize panels.</string>
+    <string name="settings_layout_reset_button">Reset panel widths</string>
 
     <string name="agent_tab_providers">Providers &amp; Models</string>
     <string name="agent_tab_preferences">Agent Preferences</string>
@@ -150,6 +156,16 @@
     <string name="agent_md_code_copied">Copied</string>
 
     <string name="agent_stage_connecting">Connecting to model…</string>
+    <string name="agent_stage_connecting_elapsed">Connecting to model… %1$ds</string>
+    <string name="agent_stage_waiting_first_token_elapsed">Waiting for first token… %1$ds</string>
+    <string name="agent_stage_retrying_elapsed">%1$s, retrying (%2$d/%3$d)… %4$ds</string>
+    <string name="agent_stage_retrying_no_elapsed">%1$s, retrying (%2$d/%3$d)…</string>
+    <string name="agent_retry_reason_503">Upstream busy (503)</string>
+    <string name="agent_retry_reason_429">Rate limited (429)</string>
+    <string name="agent_retry_reason_502">Gateway error (502)</string>
+    <string name="agent_retry_reason_504">Gateway timeout (504)</string>
+    <string name="agent_retry_reason_timeout">Request timed out</string>
+    <string name="agent_retry_reason_network">Connection dropped</string>
     <string name="agent_stage_thinking">Thinking…</string>
     <string name="agent_stage_tool_preparing">Preparing tool call…</string>
     <string name="agent_stage_tool_running">Running tools &amp; search…</string>
@@ -163,6 +179,8 @@
     <string name="agent_pref_general_knowledge_title">Allow model general knowledge</string>
     <string name="agent_pref_general_knowledge_on_desc">On by default: notes first with verified citations; model general knowledge supplements uncovered topics with clear attribution.</string>
     <string name="agent_pref_general_knowledge_off_desc">Strict notes-only mode: answers strictly from attached or retrieved workspace notes without external model knowledge.</string>
+    <string name="agent_pref_auto_organize_save_title">Suggest AI metadata organization on manual save</string>
+    <string name="agent_pref_auto_organize_save_desc">Off by default: after pressing Save on an ALLOW note, suggests matching note type, tags, and properties via a non-blocking banner (never rewrites body silently).</string>
 
     <string name="agent_pref_web_search_section">Web Search Provider</string>
     <string name="agent_pref_web_search_desc">Toggle 🌐 in chat to enable web search. Works out of the box with built-in keyless search or optional Tavily, Brave, and SearXNG.</string>

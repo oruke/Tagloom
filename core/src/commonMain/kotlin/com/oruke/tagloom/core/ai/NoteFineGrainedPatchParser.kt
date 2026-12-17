@@ -2,6 +2,9 @@ package com.oruke.tagloom.core.ai
 
 import com.oruke.tagloom.core.external.ExternalCallException
 import com.oruke.tagloom.core.external.ExternalToolArguments
+import com.oruke.tagloom.core.model.BlockDraft
+import com.oruke.tagloom.core.model.BlockDraftCodec
+import com.oruke.tagloom.core.model.BlockDraftParseResult
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NotePropertyValue
@@ -23,7 +26,9 @@ data class ParsedBlockPatchOperation(
     val kind: AgentProposalItemKind,
     /** 目标或锚点稳定 `BlockId`；`PREPEND_BLOCKS` 与 `APPEND_BLOCKS` 时为空。 */
     val targetBlockId: BlockId? = null,
-    /** 局部 Markdown 正文；`REMOVE_BLOCK` 时为空。 */
+    /** 原生结构化块草稿列表（ADR-023 权威写入格式）；`REMOVE_BLOCK` 或旧兼容调用时可为空。 */
+    val blocks: List<BlockDraft>? = null,
+    /** 历史兼容局部 Markdown 正文；内置 Agent 禁用，仅外部旧脚本回退时使用。 */
     val markdown: String? = null,
 )
 
@@ -49,60 +54,81 @@ internal object NoteFineGrainedPatchParser {
     internal const val MAX_PATCH_MARKDOWN_LENGTH: Int = 250_000
 
     /** 单条块操作允许出现的协议键集合。 */
-    private val ALLOWED_BLOCK_OP_KEYS: Set<String> = setOf("op", "blockId", "markdown")
+    private val ALLOWED_BLOCK_OP_KEYS: Set<String> = setOf("op", "blockId", "blocks", "markdown")
 
     /**
      * 解析并校验 `patch_note_blocks` 工具参数中的 `operations` 数组。
      *
      * @param args 工具协议参数对象。
+     * @param allowLegacyMarkdown 是否允许外部旧脚本以 `markdown` 回退；内置 Agent 必须传 `false`。
      * @return 按输入顺序排列的强类型块操作列表。
      */
-    fun parseBlockOperations(args: JsonObject): List<ParsedBlockPatchOperation> {
+    fun parseBlockOperations(
+        args: JsonObject,
+        allowLegacyMarkdown: Boolean = true,
+    ): List<ParsedBlockPatchOperation> {
         val rawOps = args["operations"] as? JsonArray ?: throw ExternalCallException("invalid_arguments")
         if (rawOps.isEmpty() || rawOps.size > 50) {
             throw ExternalCallException("invalid_arguments")
         }
-        return rawOps.map { element ->
+        return rawOps.mapIndexed { idx, element ->
             val obj = element as? JsonObject ?: throw ExternalCallException("invalid_arguments")
             if (!obj.keys.all { it in ALLOWED_BLOCK_OP_KEYS }) {
-                throw ExternalCallException("invalid_arguments")
+                throw ExternalCallException(
+                    "invalid_arguments",
+                    "operations[$idx] 包含未允许字段，仅支持 op、blockId、blocks。",
+                )
             }
             val opName = ExternalToolArguments.string(obj, "op", required = true)!!
             when (opName) {
-                "replace_block" -> ParsedBlockPatchOperation(
-                    kind = AgentProposalItemKind.REPLACE_BLOCK,
-                    targetBlockId = BlockId(
-                        ExternalToolArguments.opaque(
-                            ExternalToolArguments.string(obj, "blockId", required = true)!!,
+                "replace_block" -> {
+                    val payload = parseBlockContentPayload(obj, idx, allowLegacyMarkdown)
+                    ParsedBlockPatchOperation(
+                        kind = AgentProposalItemKind.REPLACE_BLOCK,
+                        targetBlockId = BlockId(
+                            ExternalToolArguments.opaque(
+                                ExternalToolArguments.string(obj, "blockId", required = true)!!,
+                            ),
                         ),
-                    ),
-                    markdown = requireNonBlankMarkdown(obj),
-                )
-                "insert_after_block" -> ParsedBlockPatchOperation(
-                    kind = AgentProposalItemKind.INSERT_AFTER_BLOCK,
-                    targetBlockId = BlockId(
-                        ExternalToolArguments.opaque(
-                            ExternalToolArguments.string(obj, "blockId", required = true)!!,
+                        blocks = payload.first,
+                        markdown = payload.second,
+                    )
+                }
+                "insert_after_block" -> {
+                    val payload = parseBlockContentPayload(obj, idx, allowLegacyMarkdown)
+                    ParsedBlockPatchOperation(
+                        kind = AgentProposalItemKind.INSERT_AFTER_BLOCK,
+                        targetBlockId = BlockId(
+                            ExternalToolArguments.opaque(
+                                ExternalToolArguments.string(obj, "blockId", required = true)!!,
+                            ),
                         ),
-                    ),
-                    markdown = requireNonBlankMarkdown(obj),
-                )
+                        blocks = payload.first,
+                        markdown = payload.second,
+                    )
+                }
                 "prepend_blocks" -> {
                     if (obj["blockId"] != null) throw ExternalCallException("invalid_arguments")
+                    val payload = parseBlockContentPayload(obj, idx, allowLegacyMarkdown)
                     ParsedBlockPatchOperation(
                         kind = AgentProposalItemKind.PREPEND_BLOCKS,
-                        markdown = requireNonBlankMarkdown(obj),
+                        blocks = payload.first,
+                        markdown = payload.second,
                     )
                 }
                 "append_blocks" -> {
                     if (obj["blockId"] != null) throw ExternalCallException("invalid_arguments")
+                    val payload = parseBlockContentPayload(obj, idx, allowLegacyMarkdown)
                     ParsedBlockPatchOperation(
                         kind = AgentProposalItemKind.APPEND_BLOCKS,
-                        markdown = requireNonBlankMarkdown(obj),
+                        blocks = payload.first,
+                        markdown = payload.second,
                     )
                 }
                 "remove_block" -> {
-                    if (obj["markdown"] != null) throw ExternalCallException("invalid_arguments")
+                    if (obj["markdown"] != null || obj["blocks"] != null) {
+                        throw ExternalCallException("invalid_arguments")
+                    }
                     ParsedBlockPatchOperation(
                         kind = AgentProposalItemKind.REMOVE_BLOCK,
                         targetBlockId = BlockId(
@@ -147,9 +173,7 @@ internal object NoteFineGrainedPatchParser {
                 else -> throw ExternalCallException("invalid_arguments")
             }
         }
-        val updatesObj = args["propertyUpdates"]?.let { element ->
-            element as? JsonObject ?: throw ExternalCallException("invalid_arguments")
-        }.orEmpty()
+        val updatesObj = ExternalToolArguments.optionalJsonObject(args, "propertyUpdates").orEmpty()
         if (updatesObj.size > 100) throw ExternalCallException("invalid_arguments")
         val propertyUpdates = linkedMapOf<PropertyId, JsonElement>()
         updatesObj.forEach { (rawPropId, value) ->
@@ -211,16 +235,51 @@ internal object NoteFineGrainedPatchParser {
     }
 
     /**
-     * 读取并校验块操作对象中的非空 `markdown` 文本字段。
+     * 解析单条块操作的正文载荷：优先读取严格原生 `blocks`，并在允许时回退外部历史 `markdown`。
      *
      * @param obj 单条块操作参数 JSON 对象。
-     * @return 非空且未超长的原始 Markdown 字符串。
+     * @param opIndex 操作序号（用于拼接精确错误路径）。
+     * @param allowLegacyMarkdown 是否允许 `markdown` 字段回退。
+     * @return `(blocks, markdown)` 二元组，其中恰有一项非空。
      */
-    private fun requireNonBlankMarkdown(obj: JsonObject): String {
+    private fun parseBlockContentPayload(
+        obj: JsonObject,
+        opIndex: Int,
+        allowLegacyMarkdown: Boolean,
+    ): Pair<List<BlockDraft>?, String?> {
+        val rawBlocks = obj["blocks"]
+        val hasMarkdown = obj["markdown"] != null
+        if (!allowLegacyMarkdown && hasMarkdown) {
+            throw ExternalCallException(
+                "invalid_arguments",
+                "operations[$opIndex] 不允许传 markdown；请改用原生 blocks 数组并对照 read_skill(name=\"tagloom-note-authoring\") 编写。",
+            )
+        }
+        if (rawBlocks != null && hasMarkdown) {
+            throw ExternalCallException(
+                "invalid_arguments",
+                "operations[$opIndex] 不能同时传 blocks 与 markdown，请仅传原生 blocks 数组。",
+            )
+        }
+        if (rawBlocks != null) {
+            return when (val parsed = BlockDraftCodec.parseDraftList(rawBlocks, pathPrefix = "operations[$opIndex].blocks")) {
+                is BlockDraftParseResult.Success -> parsed.drafts to null
+                is BlockDraftParseResult.Failure -> throw ExternalCallException(
+                    code = "invalid_arguments",
+                    diagnosticDetail = parsed.toDiagnosticMessage(),
+                )
+            }
+        }
+        if (!allowLegacyMarkdown) {
+            throw ExternalCallException(
+                "invalid_arguments",
+                "operations[$opIndex] 缺少必填原生 blocks 数组；请先调用 read_skill(name=\"tagloom-note-authoring\") 确认格式。",
+            )
+        }
         val md = ExternalToolArguments.string(obj, "markdown", required = true)!!
         if (md.isBlank() || md.length > MAX_PATCH_MARKDOWN_LENGTH) {
             throw ExternalCallException("invalid_arguments")
         }
-        return md
+        return null to md
     }
 }

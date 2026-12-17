@@ -294,17 +294,34 @@ class Stage4TokenMeterAndCompactionTest {
         assertEquals(80, compacted.triggerPercent)
         assertTrue(compacted.freedTokens > 0, "自动压缩必须释放活跃上下文窗口 Token")
         assertTrue(compacted.summary.contains("早期三轮讨论已确认"))
-        assertTrue(compacted.summary.contains("同步设计 · 2 段"))
 
         val updated = turnOutput.updatedThread
         assertEquals(emptyList(), AgentThreadValidator.validate(updated))
         // 非破坏性归档：全部 8 条原始消息（前 3 轮 6 条 + 本轮 2 条）100% 保留在加密快照中
         assertEquals(8, updated.messages.size)
-        // 活跃 @ 引用与未决 PENDING 提案 100% 保留
-        assertEquals(listOf(activeRef), updated.activeContextRefs)
+        // 单轮发送语义：本轮发送的 @ 引用保留在 userMessage 历史记录中，作曲框活跃引用自动清空；未决 PENDING 提案 100% 保留
+        assertEquals(listOf(activeRef), turnOutput.userMessage.contextRefs)
+        assertTrue(updated.activeContextRefs.isEmpty())
         assertEquals(AgentProposalStatus.PENDING, updated.proposals.single().status)
         // 压缩后活跃窗口水位已显著回落至 80%（12,800）以下
         assertTrue(updated.latestContextBreakdown.usedTokens < 12_800)
+
+        // 手动压缩时若作曲框中挂载了尚未发送的新 @ 引用，压缩引擎必须无损保留
+        val unsentDraftRef = AgentContextRef(
+            id = "note:unsent-draft",
+            kind = AgentContextRefKind.NOTE,
+            noteId = ObjectId("note-unsent"),
+            label = "尚未发送的草稿引用",
+        )
+        val manuallyCompacted = AgentCompactionEngine.compactWithModelOrFallback(
+            thread = updated.copy(activeContextRefs = listOf(unsentDraftRef)),
+            compactionId = "cmp-manual-unsent",
+            triggerPercent = 0,
+            model = model16k,
+            preferences = AiAgentPreferences(),
+            createdAt = "2026-11-14T07:15:00Z",
+        )
+        assertEquals(listOf(unsentDraftRef), manuallyCompacted.activeContextRefs)
 
         // 累计计费账单绝不清零，且精确等于历史消息消耗 + 本轮消耗 + 压缩摘要请求自身消耗
         assertEquals(updated.recomputeCumulativeUsage(), updated.cumulativeUsage)

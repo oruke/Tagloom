@@ -28,7 +28,8 @@
 
 面向本机或经 SSH 隧道 / Tailscale / Caddy HTTPS 反向代理接入的外部 Agent，推荐直接使用内置 Streamable HTTP MCP 端点 `POST/GET/DELETE /mcp`（携带持久化可撤销 Bearer Token）：
 
-- 暴露全部 25 个受控工具（含 4 个高阶记忆语义工具 `memory_bootstrap`、`memory_recall`、`memory_remember`、`memory_forget` 与 21 个通用笔记工具）以及 `memory://core` 等 MCP 资源；
+- 暴露全部 27 个受控工具（含 4 个高阶记忆语义工具 `memory_bootstrap`、`memory_recall`、`memory_remember`、`memory_forget`、2 个标准技能查询工具 `list_skills` / `read_skill` 与 21 个通用笔记工具）以及 `memory://core` 等 MCP 资源；
+- `create_note` 与 `patch_note_blocks` 主推原生结构化 `blocks` JSON（含 `callout`、`tabs`/`tab`、`base-table` 与 `RichText.runs`，短期保留 `markdown` 作旧脚本回退），`get_note` 支持 `format: "compact" | "blocks"`；标准 Agent Skills 见 [skills/tagloom-note-authoring/SKILL.md](../skills/tagloom-note-authoring/SKILL.md) 与 [skills/tagloom-memory-management/SKILL.md](../skills/tagloom-memory-management/SKILL.md)；
 - 签发 `persistent: true` 且 `trustedDirectWrite: true` 的 Agent Token 后，跨 Daemon 重启与重解锁自动恢复，记忆与 `ALLOW` 普通笔记免审批经 `TransactionCoordinator` 直写并留审计，而 `REFERENCE_ONLY` / `LOCKED` 仍被硬拒绝、`delete_note` 与 `export_note` 始终要求持有者二次确认；
 - 工作区锁定时返回稳定 `423 workspace_locked`，绝不静默降级或绕过解锁。
 

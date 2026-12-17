@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.DividerBlockContent
+import com.oruke.tagloom.core.model.isDefaultCollapsed
 import com.oruke.tagloom.editor.BlockMoveDirection
 import com.oruke.tagloom.editor.EditorCursorTarget
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.deleteBlockAndFocus
 import com.oruke.tagloom.editor.editableRichText
+import com.oruke.tagloom.editor.toggleBlockDefaultCollapsed
 import com.oruke.tagloom.editor.turnBlockInto
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
@@ -56,6 +58,24 @@ internal fun BlockActionMenus(
                 blockId = block.id,
                 controller = agentController,
                 onDismissMenu = { onActionMenuChange(false) },
+            )
+        }
+        val foldState = LocalEditorFoldState.current
+        if (foldState != null) {
+            val currentlyCollapsed = foldState.isCollapsed(block)
+            TagloomMenuItem(
+                text = if (currentlyCollapsed) "展开此块" else "折叠此块",
+                onClick = {
+                    foldState.toggle(block)
+                    onActionMenuChange(false)
+                },
+            )
+            TagloomMenuItem(
+                text = if (block.isDefaultCollapsed()) "✓ 打开时默认折叠" else "打开时默认折叠",
+                onClick = {
+                    state.toggleBlockDefaultCollapsed(block.id)
+                    onActionMenuChange(false)
+                },
             )
         }
         TagloomMenuDivider()

@@ -21,6 +21,21 @@ object NoteValidationCodes {
     /** tab Block 没有位于 tabs 容器下。 */
     const val INVALID_TAB_PARENT: String = "invalid_tab_parent"
 
+    /** Callout 容器包含了不允许嵌套的子块类型（如 callout、tabs、tab、columns、column 或 database）。 */
+    const val INVALID_CALLOUT_CHILD: String = "invalid_callout_child"
+
+    /** 多栏容器包含了非 column 直接子节点。 */
+    const val INVALID_COLUMNS_CHILD: String = "invalid_columns_child"
+
+    /** column Block 没有位于活动 columns 容器下。 */
+    const val INVALID_COLUMN_PARENT: String = "invalid_column_parent"
+
+    /** 多栏容器的活动栏目数量不在 2 到 4 之间。 */
+    const val INVALID_COLUMNS_COUNT: String = "invalid_columns_count"
+
+    /** 多栏容器不允许嵌套在另一个多栏容器内部。 */
+    const val NESTED_COLUMNS_FORBIDDEN: String = "nested_columns_forbidden"
+
     /** 叶子 Block 错误拥有活动子节点。 */
     const val LEAF_BLOCK_HAS_CHILDREN: String = "leaf_block_has_children"
 
@@ -125,18 +140,49 @@ object NoteValidator {
                     message = "tab 必须位于活动 tabs 容器下",
                 )
             }
-            if (block.type == BlockTypes.BASE_TABLE && activeChildren[block.id].orEmpty().isNotEmpty()) {
+            if (parent?.type == BlockTypes.CALLOUT && block.type in FORBIDDEN_CALLOUT_CHILD_TYPES) {
                 issues += NoteValidationIssue(
-                    NoteValidationCodes.LEAF_BLOCK_HAS_CHILDREN,
+                    NoteValidationCodes.INVALID_CALLOUT_CHILD,
                     block.id,
-                    message = "BaseTable 是叶子 Block，不能拥有子 Block",
+                    message = "Callout 容器不允许直接嵌套 ${block.type} 块",
                 )
             }
-            if (block.type == BlockTypes.DATABASE && activeChildren[block.id].orEmpty().isNotEmpty()) {
+            if (parent?.type == BlockTypes.COLUMNS && block.type != BlockTypes.COLUMN) {
+                issues += NoteValidationIssue(
+                    NoteValidationCodes.INVALID_COLUMNS_CHILD,
+                    block.id,
+                    message = "多栏容器的直接活动子节点只能是 column",
+                )
+            }
+            if (block.type == BlockTypes.COLUMN && (parent?.type != BlockTypes.COLUMNS || parent.deleted)) {
+                issues += NoteValidationIssue(
+                    NoteValidationCodes.INVALID_COLUMN_PARENT,
+                    block.id,
+                    message = "column 必须位于活动 columns 容器下",
+                )
+            }
+            if (block.type == BlockTypes.COLUMNS) {
+                val columnCount = activeChildren[block.id].orEmpty().count { child -> child.type == BlockTypes.COLUMN }
+                if (columnCount !in ColumnBlockContent.MIN_COLUMNS..ColumnBlockContent.MAX_COLUMNS) {
+                    issues += NoteValidationIssue(
+                        NoteValidationCodes.INVALID_COLUMNS_COUNT,
+                        block.id,
+                        message = "多栏容器必须包含 ${ColumnBlockContent.MIN_COLUMNS} 到 ${ColumnBlockContent.MAX_COLUMNS} 个活动 column，当前为 $columnCount 个",
+                    )
+                }
+                if (hasColumnAncestor(block, blocksById)) {
+                    issues += NoteValidationIssue(
+                        NoteValidationCodes.NESTED_COLUMNS_FORBIDDEN,
+                        block.id,
+                        message = "多栏容器不允许嵌套在另一个多栏容器内部",
+                    )
+                }
+            }
+            if (block.type in STRICT_LEAF_BLOCK_TYPES && activeChildren[block.id].orEmpty().isNotEmpty()) {
                 issues += NoteValidationIssue(
                     NoteValidationCodes.LEAF_BLOCK_HAS_CHILDREN,
                     block.id,
-                    message = "Database 是叶子 Block，不能拥有子 Block",
+                    message = "${block.type} 是叶子 Block，不能拥有子 Block",
                 )
             }
             val table = block.content as? BaseTableBlockContent
@@ -289,6 +335,9 @@ object NoteValidator {
                 is TodoBlockContent -> listOf(content.richText)
                 is AttachmentBlockContent -> listOf(content.caption)
                 is TabBlockContent -> listOf(content.title)
+                is CalloutBlockContent -> listOf(content.title)
+                is DiagramBlockContent -> listOf(content.caption)
+                is MathBlockContent -> listOf(content.caption)
                 is BaseTableBlockContent -> buildList {
                     add(content.title)
                     addAll(content.columns.map(BaseTableColumn::name))
@@ -299,6 +348,9 @@ object NoteValidator {
                     )
                 }
                 is CodeBlockContent,
+                is CodeDiffBlockContent,
+                ColumnsBlockContent,
+                is ColumnBlockContent,
                 is DatabaseBlockContent,
                 DividerBlockContent,
                 is NoteReferenceBlockContent,
@@ -314,6 +366,28 @@ object NoteValidator {
         }
 
     /**
+     * 检查目标 Block 向上沿父链是否存在多栏容器祖先，防止嵌套多栏导致极窄排版。
+     *
+     * @param block 待检查 Block。
+     * @param blocksById 笔记全部 Block 索引。
+     * @return 祖先链包含 `columns` 或 `column` 时返回 `true`。
+     */
+    private fun hasColumnAncestor(
+        block: Block,
+        blocksById: Map<BlockId, Block>,
+    ): Boolean {
+        val visited = hashSetOf(block.id)
+        var cursor = block.parentId?.let(blocksById::get)
+        while (cursor != null && visited.add(cursor.id)) {
+            if (cursor.type == BlockTypes.COLUMNS || cursor.type == BlockTypes.COLUMN) {
+                return true
+            }
+            cursor = cursor.parentId?.let(blocksById::get)
+        }
+        return false
+    }
+
+    /**
      * 保存加注引用及其来源 Block，便于生成可定位的校验问题。
      */
     private data class AnnotationReference(
@@ -321,5 +395,24 @@ object NoteValidator {
         val blockId: BlockId,
         /** 被引用的加注。 */
         val annotationId: AnnotationId,
+    )
+
+    /** Callout 容器禁止直接嵌套的重型容器或页签块类型集合。 */
+    private val FORBIDDEN_CALLOUT_CHILD_TYPES: Set<String> = setOf(
+        BlockTypes.CALLOUT,
+        BlockTypes.TABS,
+        BlockTypes.TAB,
+        BlockTypes.COLUMNS,
+        BlockTypes.COLUMN,
+        BlockTypes.DATABASE,
+    )
+
+    /** 严格禁止挂载活动子节点的叶子块类型集合。 */
+    private val STRICT_LEAF_BLOCK_TYPES: Set<String> = setOf(
+        BlockTypes.BASE_TABLE,
+        BlockTypes.DATABASE,
+        BlockTypes.DIAGRAM,
+        BlockTypes.MATH,
+        BlockTypes.CODE_DIFF,
     )
 }

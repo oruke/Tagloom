@@ -180,4 +180,122 @@
     <string name="agent_compaction_auto_subtitle">Reached %1$d% context threshold · Freed ~%2$s tok</string>
     <string name="agent_compaction_manual_subtitle">Folded early turns &amp; verbose tool outputs · Freed ~%1$s tok</string>
     <string name="agent_compaction_active_badge">Active</string>
+
+    <string name="agent_composer_write_mode_review">Review</string>
+    <string name="agent_composer_write_mode_auto">Auto</string>
+    <string name="agent_composer_write_mode_review_tooltip">Write mode: Review diffs before applying edits</string>
+    <string name="agent_composer_write_mode_auto_tooltip">Write mode: Auto-apply note edits immediately with one-click Undo</string>
+    <string name="agent_composer_write_mode_disabled_tooltip">Auto-apply is disabled in incognito or chat-only mode</string>
+    <string name="agent_scroll_to_bottom">Scroll to bottom</string>
+    <string name="agent_quote_expand">Expand</string>
+    <string name="agent_quote_collapse">Collapse</string>
+    <string name="agent_auto_applied_open">Open</string>
+    <string name="agent_auto_applied_undo">Undo</string>
+    <string name="agent_auto_applied_undone">Undone</string>
+    <string name="agent_auto_applied_undone_toast">Reverted auto-applied change</string>
+    <string name="agent_editor_selection_attached_toast">Quoted selection in new chat</string>
+
+    <string name="agent_proposal_action_quick_apply">Apply all</string>
+    <string name="agent_diff_apply_all">Apply all</string>
+    <string name="agent_diff_apply_single">Apply</string>
+    <string name="agent_diff_mode_preview">Preview</string>
+    <string name="agent_diff_mode_source">Source Diff</string>
+    <string name="agent_diff_nav_prev">Previous change</string>
+    <string name="agent_diff_nav_next">Next change</string>
+    <string name="agent_diff_nav_counter">Change %1$d / %2$d</string>
+    <string name="agent_diff_selected_count">%1$d / %2$d selected</string>
+    <string name="agent_diff_expand_unchanged">Show %1$d unchanged block(s)</string>
+    <string name="agent_diff_collapse_unchanged">Hide unchanged blocks</string>
+    <string name="agent_diff_kind_title">Note title</string>
+    <string name="agent_diff_kind_tag">Note type</string>
+    <string name="agent_diff_kind_property">Property</string>
+    <string name="agent_diff_kind_replace">Replace block</string>
+    <string name="agent_diff_kind_insert">Insert content</string>
+    <string name="agent_diff_kind_prepend">Insert at start</string>
+    <string name="agent_diff_kind_append">Append content</string>
+    <string name="agent_diff_kind_remove">Remove block</string>
+    <string name="agent_diff_single_applied_toast">Applied block change</string>
+
+    <string name="agent_tooltip_copy_markdown">Copy Markdown</string>
+    <string name="agent_tooltip_append_note">Append to current note</string>
+    <string name="agent_tooltip_save_new_note">Save as new note (AI organize)</string>
+    <string name="agent_saved_new_note_ai_toast">Saved &amp; organized as new note</string>
+    <string name="agent_saved_new_note_plain_toast">Saved as new note</string>
+
+    <string name="agent_timeline_thinking_step">Reasoning</string>
+    <string name="agent_timeline_parallel_badge">%1$d parallel</string>
+    <string name="agent_timeline_summary_thought">Thought</string>
+    <string name="agent_timeline_jump_note_hint">Open note</string>
+
+    <string name="agent_organize_button">AI Organize</string>
+    <string name="agent_organize_button_tooltip">Organize type, tags, properties &amp; formatting with AI</string>
+    <string name="agent_organize_running">Organizing…</string>
+    <string name="agent_organize_no_changes">Note is already well organized</string>
+    <string name="agent_organize_locked_tooltip">Locked note cannot be organized by AI</string>
+    <string name="agent_organize_banner_apply_meta">Apply metadata</string>
+    <string name="agent_organize_banner_review">Review Diff</string>
+    <string name="agent_organize_banner_dismiss">Dismiss</string>
+    <string name="agent_organize_applied_toast">Applied AI organization</string>
+
+    <string name="agent_quote_locate_source">Locate</string>
+    <string name="agent_quote_locate_tooltip">Jump to and highlight the referenced block in editor</string>
+    <string name="agent_quote_block_index">Block #%1$d</string>
+    <string name="agent_quote_blocks_range">%1$d blocks</string>
+    <string name="agent_quote_selection_tag">Selection</string>
+    <string name="agent_quote_empty_block_fallback">(Empty block)</string>
+    <string name="agent_quote_code_block_fallback">Code block (%1$s)</string>
+    <string name="agent_quote_table_block_fallback">Table · %1$s (%2$d rows)</string>
+    <string name="workspace_divider_drag_tooltip">Drag to resize · Double-click to reset</string>
+    <string name="editor_width_standard">Standard</string>
+    <string name="editor_width_wide">Full width</string>
+    <string name="editor_width_toggle_to_wide_tooltip">Switch to full-width editor layout</string>
+    <string name="editor_width_toggle_to_standard_tooltip">Switch to centered reading width</string>
+
+    <string name="agent_proposal_expired_label">Expired proposal</string>
+    <string name="agent_proposal_applied_label">Applied changes</string>
+    <string name="agent_proposal_discarded_label">Discarded proposal</string>
+    <string name="agent_proposal_expired_badge">Expired</string>
+    <string name="agent_proposal_expired_soft_hint">The note has been updated since this proposal was generated. Recalculate against the latest note or copy the suggested text.</string>
+    <string name="agent_proposal_missing_soft_hint">The target note is no longer available. You can still copy the suggested text.</string>
+    <string name="agent_proposal_dirty_soft_hint">The editor has unsaved edits. Save first or recalculate against the latest note.</string>
+    <string name="agent_proposal_compact_meta_blocks">%1$d metadata · %2$d blocks</string>
+    <string name="agent_proposal_compact_meta_only">%1$d metadata</string>
+    <string name="agent_proposal_compact_blocks_only">%1$d blocks</string>
+    <string name="agent_proposal_compact_create">New note · %1$d items</string>
+    <string name="agent_proposal_compact_applied_count">%1$s items</string>
+
+    <string name="agent_error_turn_auth">Provider authentication failed. Check your local API key and permissions.</string>
+    <string name="agent_error_turn_rate_limit">Provider rate limit or quota reached. Wait a moment or switch models.</string>
+    <string name="agent_error_turn_invalid_request">Request parameters or tool schema were rejected by this model/endpoint. Check model settings and thinking level.</string>
+    <string name="agent_error_turn_not_found">Model ID or endpoint path was not found. Verify the connection base URL and model ID.</string>
+    <string name="agent_error_turn_server">Upstream model service returned an internal error. Please retry shortly.</string>
+    <string name="agent_error_turn_server_503">Upstream model service is temporarily overloaded (503). Retry shortly or switch models.</string>
+    <string name="agent_error_turn_server_gateway">Upstream gateway returned a transient error. Retry shortly or switch models.</string>
+    <string name="agent_error_turn_timeout">Model response timed out. Retry or increase timeout in connection settings.</string>
+    <string name="agent_error_turn_timeout_connect">Timed out connecting to the model endpoint. Check your network or proxy settings.</string>
+    <string name="agent_error_turn_timeout_first_byte">Timed out waiting for the first token (upstream busy or long thinking). Retry, switch models, or increase timeout.</string>
+    <string name="agent_error_turn_timeout_stream">Stream timed out mid-response. Type "continue" to resume or click Retry.</string>
+    <string name="agent_error_turn_network">Unable to reach the model endpoint. Check your network connection or system proxy.</string>
+    <string name="agent_error_turn_network_dns">Could not resolve the model endpoint host. Check the base URL, DNS, or proxy settings.</string>
+    <string name="agent_error_turn_network_tls">HTTPS (TLS) handshake failed. Check proxy certificates or the endpoint URL.</string>
+    <string name="agent_error_turn_network_refused">Connection refused by the model endpoint. Ensure the service is running and reachable.</string>
+    <string name="agent_error_turn_network_reset">Connection to the model endpoint dropped unexpectedly. Click Retry or type "continue".</string>
+    <string name="agent_error_turn_protocol">Upstream response did not match the selected API protocol format.</string>
+    <string name="agent_error_banner_dismiss">Dismiss</string>
+
+    <string name="agent_msg_action_retry">Retry</string>
+    <string name="agent_msg_action_withdraw">Withdraw</string>
+    <string name="agent_tooltip_retry_turn">Roll back this turn and resend with the current model</string>
+    <string name="agent_tooltip_withdraw_turn">Withdraw this turn and revert auto-applied edits</string>
+    <string name="agent_turn_withdrawn_toast">Last turn withdrawn</string>
+    <string name="agent_turn_withdrawn_reverted_toast">Withdrew last turn and reverted %1$d note(s)</string>
+    <string name="agent_turn_withdrawn_skipped_toast">Withdrew last turn (kept manually edited notes: %1$s)</string>
+    <string name="agent_turn_withdrawn_applied_kept_toast">Withdrew last turn (manually applied proposals kept: %1$s)</string>
+    <string name="agent_turn_withdraw_failed_toast">Unable to withdraw this turn</string>
+    <string name="agent_turn_error_continue_hint">Type "continue" to resume, or switch models and click Retry.</string>
+
+    <string name="agent_composer_current_note_badge">Current note</string>
+    <string name="agent_companion_group_current_note">Chats for this note</string>
+    <string name="agent_companion_group_current_note_empty">No chats for this note yet</string>
+    <string name="agent_companion_group_other_threads">Other recent chats</string>
 </resources>

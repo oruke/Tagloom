@@ -38,9 +38,35 @@ internal class DesktopAgentMutationService(
                 val title = ExternalToolArguments.string(args, "title", true)!!.trim()
                 if (title.isEmpty()) throw ExternalCallException("invalid_arguments")
                 val tagIds = (listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID) + ExternalToolArguments.strings(args, "tagIds", 10).map(::TagId)).distinct()
-                val imported = importMarkdown(ExternalToolArguments.string(args, "markdown").orEmpty(), title)
-                val baseCreated = imported.copy(title = title, directTagIds = tagIds, aiAccessPolicy = null)
-                val propUpdatesObj = args["propertyUpdates"] as? JsonObject
+                val rawBlocks = args["blocks"]
+                val rawMarkdown = ExternalToolArguments.string(args, "markdown")
+                if (rawBlocks != null && rawMarkdown != null) {
+                    throw ExternalCallException(
+                        "invalid_arguments",
+                        "create_note 不能同时传 blocks 与 markdown，请优先只传原生 blocks 数组。",
+                    )
+                }
+                val baseCreated = if (rawBlocks != null) {
+                    val drafts = when (val parsed = BlockDraftCodec.parseDraftList(rawBlocks, pathPrefix = "blocks", allowEmpty = true)) {
+                        is BlockDraftParseResult.Success -> parsed.drafts
+                        is BlockDraftParseResult.Failure -> throw ExternalCallException(
+                            code = "invalid_arguments",
+                            diagnosticDetail = parsed.toDiagnosticMessage(),
+                        )
+                    }
+                    val expanded = BlockDraftCodec.expandToBlocks(
+                        drafts = drafts,
+                        parentId = null,
+                        startingOrderIndex = 0,
+                        blockIdFactory = { BlockId(session.idFactory()) },
+                        tableElementIdFactory = session.idFactory,
+                    )
+                    Note(title = title, directTagIds = tagIds, blocks = expanded, aiAccessPolicy = null)
+                } else {
+                    importMarkdown(rawMarkdown.orEmpty(), title)
+                        .copy(title = title, directTagIds = tagIds, aiAccessPolicy = null)
+                }
+                val propUpdatesObj = ExternalToolArguments.optionalJsonObject(args, "propertyUpdates")
                 if (propUpdatesObj.isNullOrEmpty()) {
                     baseCreated
                 } else {

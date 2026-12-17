@@ -123,18 +123,29 @@ class Stage4SelectionMeterAndCompactionUiTest {
                         waitForTag("btn-selection-ask-ai")
                         saveScreenshot("stage4-wide-selection-toolbar.png")
 
-                        // 点击「询问 / 润色」-> 自动展开右侧伴随栏、挂载单段 BLOCKS 引用并聚焦作曲框输入区
+                        // 点击「询问 / 润色」-> 自动展开右侧伴随栏、展示精确划选引用预览卡并聚焦作曲框输入区
                         onNodeWithTag("btn-selection-ask-ai").performClick()
                         waitForTag("agent-companion-pane")
                         onNodeWithTag("agent-composer-input").assertIsFocused()
-                        onNode(hasText("同步压缩压测报告 · 1 段", substring = true)).assertIsDisplayed()
+                        val firstQuoteTag = findFirstTagWithPrefix("agent-composer-quote-")
+                        assertTrue(
+                            firstQuoteTag != null,
+                            "点击选区询问后作曲框必须渲染精确划选引用预览卡",
+                        )
+                        // ADR-021 将预览卡拆分为干净笔记标题 + 精准位置副标（含「划选文本」），不再重复拼接旧后缀
+                        onNodeWithTag(firstQuoteTag).assertIsDisplayed()
+                        onNode(hasText("划选文本", substring = true), useUnmergedTree = true).assertIsDisplayed()
 
-                        // 1c. 点击结构化 BaseTable 块手柄菜单「✦ 引用此块到 Agent」，合并挂载第 2 段并保持聚焦
+                        // 1c. 点击结构化 BaseTable 块手柄菜单「✦ 引用此块到 Agent」，追加该表格引用预览卡并保持聚焦
                         onNodeWithTag("block-handle-blk-stage4-table").performClick()
                         waitForTag("block-menu-attach-agent-blk-stage4-table")
                         onNodeWithTag("block-menu-attach-agent-blk-stage4-table").performClick()
                         waitForIdle()
-                        onNode(hasText("同步压缩压测报告 · 2 段", substring = true)).assertIsDisplayed()
+                        assertEquals(
+                            2,
+                            collectAllTagsWithPrefix("agent-composer-quote-").size,
+                            "追加引用表格块后作曲框应展示两条独立引用预览卡",
+                        )
                         onNodeWithTag("agent-composer-input").assertIsFocused()
 
                         // 更新最新真实 revision 给回环模拟服务，发送第 1 轮问答（返回 1 份 PENDING 提案 + 3,600 输入 / 75% 缓存命中）
@@ -204,12 +215,14 @@ class Stage4SelectionMeterAndCompactionUiTest {
                         val autoCompactionId = autoCardTag.removePrefix("agent-compaction-card-")
                         onNode(hasText("上下文已自动压缩", substring = true)).assertIsDisplayed()
 
-                        // 展开自动压缩卡片查看浓缩摘要，验证活跃 @ 引用胶囊、未决 Diff 提案及累计计费账单完整保留
+                        // 展开自动压缩卡片查看浓缩摘要，验证单轮发送后作曲框引用已自动清空、未决 Diff 提案及累计计费账单完整保留
                         onNodeWithTag("agent-compaction-toggle-$autoCompactionId").performClick()
                         waitForTag("agent-compaction-body-$autoCompactionId")
-                        val activeComposerRefTag = checkNotNull(findFirstTagWithPrefix("agent-composer-ref-blocks:"))
-                        onNodeWithTag(activeComposerRefTag).assertIsDisplayed()
-                        onNode(hasText("近期 1 轮对话原文、活跃 @ 引用", substring = true)).assertIsDisplayed()
+                        assertTrue(
+                            collectAllTagsWithPrefix("agent-composer-quote-").isEmpty(),
+                            "发送完成后作曲框中的已发送引用预览卡必须自动清空",
+                        )
+                        onNode(hasText("近期 1 轮对话原文", substring = true)).assertIsDisplayed()
                         assertTrue(
                             findFirstTagWithPrefix("agent-proposal-review-left-") != null,
                             "自动压缩后未决 PENDING 修改提案卡片必须无损保留",
@@ -228,10 +241,13 @@ class Stage4SelectionMeterAndCompactionUiTest {
 
                     runBlocking { device.gateway.lock() }
 
-                    // 2. 中屏 960x800：验证伴随栏展开时左栏自动收起，并通过 ContextMeter 浮层点击「立即压缩」生成手动压缩节点
+                    // 2. 中屏 960x800：选中已绑定压测会话的目标笔记，验证伴随栏展开时自动回溯该篇会话并收起左栏，再点击「立即压缩」生成手动压缩节点
                     runDesktopComposeUiTest(width = 960, height = 800) {
                         setContent { App(capabilities = device.capabilities) }
                         waitForTag("workspace-sidebar")
+                        waitForTag("sidebar-note-${targetNoteId.value}")
+                        onNodeWithTag("sidebar-note-${targetNoteId.value}").performClick()
+                        waitForTag("text-input-blk-stage4-1")
                         onNodeWithTag("editor-companion-toggle").performClick()
                         waitForTag("agent-companion-pane")
                         assertTrue(
@@ -460,14 +476,18 @@ private class UiStage4LoopbackProvider : AutoCloseable {
     private fun handleChat(exchange: HttpExchange) {
         val req = exchange.requestBody.readBytes().decodeToString()
         val isCompactor = req.contains("Tagloom 会话上下文压缩器")
+        val isTitleGenerator = req.contains("会话标题生成器")
         val endsWithToolResult = req.lastIndexOf("\"role\":\"tool\"") > req.lastIndexOf("\"role\":\"user\"")
         val sse = when {
+            isTitleGenerator -> {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"同步压缩压测核验\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":8}}\n\ndata: [DONE]\n\n"
+            }
             isCompactor -> {
                 val summary = "已浓缩前序压测核验轮次：确认两阶段压缩修剪早期冗余工具载荷、缓存命中率 76%，待审补丁提案与已挂载段落继续保留。"
                 "data: {\"choices\":[{\"delta\":{\"content\":\"$summary\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":320,\"completion_tokens\":48,\"prompt_tokens_details\":{\"cached_tokens\":240}}}\n\ndata: [DONE]\n\n"
             }
             !endsWithToolResult && userTurnSeq.incrementAndGet() == 1 -> {
-                val args = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$targetRevision\",\"operations\":[{\"op\":\"replace_block\",\"blockId\":\"blk-stage4-2\",\"markdown\":\"累计计费 Token 账单精确记录前缀缓存命中与深度思考开销，自动或手动压缩均不清零。\"}]}"""
+                val args = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$targetRevision\",\"operations\":[{\"op\":\"replace_block\",\"blockId\":\"blk-stage4-2\",\"blocks\":[{\"type\":\"paragraph\",\"content\":{\"_contentType\":\"rich-text\",\"richText\":{\"runs\":[{\"text\":\"累计计费 Token 账单精确记录前缀缓存命中与深度思考开销，自动或手动压缩均不清零。\"}]}}}]}]}"""
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_stage4_patch\",\"type\":\"function\",\"function\":{\"name\":\"patch_note_blocks\",\"arguments\":\"$args\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1400,\"completion_tokens\":50,\"prompt_tokens_details\":{\"cached_tokens\":1050}}}\n\ndata: [DONE]\n\n"
             }
             endsWithToolResult -> {

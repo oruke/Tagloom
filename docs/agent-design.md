@@ -321,3 +321,119 @@ flowchart TD
 - 未勾选密钥同步时，工作区快照、同步归档与导出备份包中零 API Key 残留；勾选同步后，API Key 仅存在于受 HKDF `WrappingKeyPurpose.SNAPSHOT` + 随机 DEK 双层 AEAD 信封保护的 `WORKSPACE_CONFIG` 加密快照内，并在执行工作区主密钥轮换后仍可正常解密调用；
 - `patch_note_blocks` 与 `update_note_metadata` 批准后，未改动段落的稳定 `BlockId`、`BaseTable`、`Tabs`、单自定义笔记类型约束与双向链接完好无损，`revision` 过期提案严格拒绝直接覆盖；
 - 工作区锁定瞬间取消在途模型流并清空内存会话视图与敏感凭据缓存，日志与异常中零正文、零标题、零密钥泄露。
+
+---
+
+## 9. Agent Harness v2 自主循环与交互升级（ADR-019）
+
+在首版四阶段闭环之上，内置 `AgentHarness` 按 Codex / Claude Code / pi-agent 范式完成以下架构升级（详见 ADR-019）：
+
+1. **无步数上限的自主探索循环**：取消固定 `maxToolRounds` 硬步数天花板，改为 `while (true)` 连续自主循环直至模型自然结束或用户点「停止」；用**连续 3 次重复相同调用或连续报错熔断器**及**连续 3 次压缩失败熔断器**替代硬步数限制。新建会话默认范围为 `ALL_NOTES`（全工作区 `ALLOW` 笔记可自主探索，作曲栏保留切换「仅限引用」）。
+2. **笔记专属伴随会话归属、自动当前笔记引用与紧凑分页读取**：
+   - `AgentThread` 持久化可选归属字段 `boundNoteId: ObjectId?`（老会话按单篇引用/提案兜底推断）。普通笔记打开伴随栏或切换笔记时自动定位该篇最新未归档绑定会话，无则进入绑定该篇的空白新会话草稿（首条发送时再落盘，避免浏览笔记刷出空会话）；记忆中心「梳理去重」、全部笔记页与全屏新建会话保持 `boundNoteId = null`，绝不串入普通笔记伴随栏；流式生成中切笔记暂留当前会话不中断，从引用角标跳转或全屏切回伴随栏时保留跳转来源会话。
+   - 非 `LOCKED` 笔记的伴随栏输入框自动挂载带「当前笔记」标记的引用芯片（可随时点 `×` 临时取消，取消后本篇内不弹回且本轮不再传入 `activeNoteId`，严格所见即所得；划选文本「✦ 询问」时仅保留划选预览卡不重复叠加；每轮发送成功后清空划选/额外 `@` 并自动恢复当前笔记芯片）；`LOCKED` 笔记绝不自动挂载。
+   - 伴随栏顶部会话切换下拉菜单按「本篇笔记的会话 / 其他最近会话」分组展示，左侧栏「最近会话」继续展示全库最新会话。
+   - 伴随栏继续保持轻元数据常驻与 `get_note(offset, limit)`（`1..200`，默认 `80`）紧凑分页读取、`get_note_outline` 与 `search_in_note`，在 `CITED_ONLY` 专注模式下自动放行当前打开非锁定笔记（放行 `ALLOW` 与 `REFERENCE_ONLY`，仅严格拦截 `LOCKED`）及会话历史显式引用笔记，绝不整篇硬塞正文。
+3. **循环内多层上下文治理管道**：工具结果字符上限随模型上下文窗口自适应；循环内每步推理前执行零成本 **Microcompact**（将较早轮次的超大旧 `TOOL` 结果折叠为紧凑指针，保留近期完整原文），在长任务中途触及 `80%` 窗口时执行 **Mid-turn Auto-Compact** 并显式保留 `readNotes / modifiedNotes / pendingProposals` 操作台账。
+4. **双写操作执行模式（`AgentWriteMode`）**：作曲栏支持在 **审阅模式**（默认，普通笔记新建/修改产出原位 Diff 提案）与 **自动执行模式**（`AUTO_APPLY`，普通笔记新建与局部修改直接经 `TransactionCoordinator` + Change DAG 原子落盘并附带一键撤销入口）之间切换；`LOCKED` 隔离与删除确认不变。
+5. **选区精确引用、单轮附件清空、智能滚轮跟随与模型自动标题**：
+   - 正文选区「✦ 询问 / 润色」按「有消息新建、空会话复用并清旧引用」智能开聊，精确提取单段子串或跨段选中文字，在作曲框与用户消息气泡展示可展开的引用预览卡；
+   - 所有 `@` 与选区引用按单轮附件语义在发送成功后自动清空（失败恢复），历史用户消息的选区摘录与轻量锚点随对话脉络保留；
+   - 消息列表改为精准滚动至底部像素，用户主动向上滚轮/拖拽立即解除自动跟随并显示右下角「回到底部」悬浮按钮；
+   - 首轮回复完成后后台异步调用轻量模型生成 10–18 字纯文本会话标题（可在「设置 → Agent 偏好」配置专用 `titleModelId`，未配置时复用当前会话模型），不阻塞输入、不改 `lastMessageAt`（零跳序），已手动改名不覆盖，失败回退首句截断。
+
+---
+
+## 10. 笔记 AI 整理、IDEA 风格 Diff 与交错时间轴升级（ADR-020）
+
+围绕主链路高频痛点与可视化专业度完成四项增强（详见 ADR-020）：
+
+1. **全量悬停提示（Tooltip）**：助手消息底部「复制 Markdown / 追加到当前笔记 / 存为新笔记」与伴随栏/Diff 头部纯图标按钮统一接入 `TooltipBox(PlainTooltip)`。
+2. **笔记 AI 整理（双入口 + 分级安全落盘）**：
+   - `AgentNoteOrganizer` 读取当前工作区已有 `TagDefinition` 与有效 `PropertyDefinition` 目录，生成标题建议、匹配的已有笔记类型、推荐标签/属性值及可选正文排版优化；严守 `AiAccessPolicy`（`LOCKED` 严格拦截，后台建议仅覆盖 `ALLOW` 笔记）。
+   - Agent 回复点「存为新笔记」自动附带 AI 整理的元数据与排版直接落盘（离线/未配置模型无缝降级为本地直接保存）；编辑页顶栏新增「✦ AI 整理」按钮生成细粒度 Diff 提案（元数据与排版分项勾选或一键应用）；设置页提供 `autoSuggestNoteOrganizeOnSave`（默认关闭），开启后手动保存（`Ctrl+S`）在后台弹出非阻塞建议条。
+3. **IDEA 风格原位 Diff 与一键/单块应用**：
+   - 提案卡新增主按钮「一键应用」；原位 Diff 顶部改为固定置顶 Sticky 工具栏（含变更计数、`↑/↓` 变更跳转、`渲染预览 / 源码 Diff` 一键切换、`应用已选`、`全部应用`、`退出审阅`）；单块变更提供「参与/跳过」勾选与「仅应用此块 ✓」原子直写。
+   - 彻底本地化并隐藏 `patch_note_blocks` 与 `BlockId` UUID；未改动上下文自动折叠保留变更前后 2 段；默认呈现按 Tagloom 真实笔记样式渲染的「渲染预览对比」，一键切换至带行号 Gutter、红删绿增与词级高亮的 IDEA 风格「源码 Diff」。
+4. **极简左侧时间轴 + 真实交错执行过程 UI**：
+   - `AgentThreadMessage` 与 `AgentHarnessProgress` 扩展向后兼容的有序 `executionSteps: List<AgentExecutionStep>`（按真实时序交错记录思考片段与单步/并行工具组，含工具类别、脱敏参数、命中笔记 ID 与耗时）。
+   - 去除多层实线套娃边框，改用左侧垂直时间轴（Vertical Rail）+ 分类图标节点 + 手风琴单步展开详情与直达笔记跳转；流式生成时动态展开当前活跃步，结束后自动收敛为一行精炼摘要条（含总耗时）。
+
+---
+
+## 11. 引用段落全链路预览联动与全分栏拖拽调宽（ADR-021）
+
+针对长笔记段落引用可读性与多栏工作台空间利用率完成两项交互闭环（详见 ADR-021）：
+
+1. **引用段落与原文全链路可见 + 编辑器双向联动**：
+   - 所有包含 `blockIds` 或 `quotedText` 的引用在作曲框与历史用户气泡中统一渲染 `AgentQuotePreviewCard`，头部展示「笔记名 · 所在最近小节 · 第 X 段 / 划选片段」，正文默认 2 行摘录并支持展开全文；历史旧快照缺少 `quotedText` 时自动从当前编辑器实时反查原文，空正文代码块按语言头兜底避免退化回纯胶囊。
+   - 预览卡支持点击「定位原文」一键跳转并滚动高亮目标段落；左侧编辑器为当前作曲框正在引用的段落实时叠加柔和左侧竖条与极浅底色标记，发送清空或移除后同步取消。
+2. **全分栏可拖拽调宽 + 编辑区「标准 / 宽幅」切换 + 本机记忆**：
+   - 公共 `WorkspaceResizableDivider` 提供 `8.dp` 拖拽热区、悬停主题高亮、水平双向光标与双击恢复默认宽度，按视口尺寸动态安全钳制（保障中间主舞台始终 `>= 360.dp`）。
+   - 覆盖左侧导航栏（`180..420.dp`）、右侧 Agent 伴随栏（`300..680.dp`）与全屏右侧 Diff 面板（`340..760.dp`）；编辑页顶栏与「设置 → 外观与通用」提供「标准 / 宽幅」切换，全部布局宽度偏好仅存于本机 `AppearancePreferences`（不入加密同步）。
+
+---
+
+## 12. 历史与过期 Diff 修改提案分级治理（ADR-022）
+
+面向多轮连续改稿场景下的对话流信噪比优化，不改变底层加密会话协议，在展示层与审阅控制器落实四级提案生命周期收敛（详见 ADR-022）：
+
+1. **历史过期默认折叠（`EXPIRED_COLLAPSED`）**：非当前最新一轮消息、或同篇笔记已存在更新提案且基准修订号已过期（或目标笔记已删除）的未采纳提案，默认折叠为低调灰色单行记录条；点击可就地展开，提供温和状态说明与「基于最新内容重算」「复制建议文本」「放弃」，不再展示失效的「在左侧正文中审阅」按钮。
+2. **最新一轮手改过期温和展开（`EXPIRED_LATEST_SOFT`）**：当前最新一条消息中的提案若因用户刚在编辑器手动保存修改而过期，保持温和展开（去大红字告警与错误底色），隐藏审阅按钮并优先呈现「基于最新内容重算」，重算成功后立刻恢复「一键应用 / 审阅 Diff」。
+3. **结案提案统一单行收口（`APPLIED_COMPACT` / `DISCARDED_COMPACT`）**：已应用提案以柔和主题色对勾单行条呈现，已放弃提案以中性灰单行条呈现，确保整条聊天流只有当前真正待决策的提案展开为完整卡片。
+4. **旧审阅态自动退出**：当新回合或同篇笔记落盘使当前正在审阅的旧提案降级为历史过期或终态时，自动释放 `activeReviewProposalId` 返回正常编辑态。
+
+---
+
+## 13. 自研 `Tools + Skills` 体系、原生 `Block` JSON 写作与 WYSIWYG 原生块 Diff（ADR-023）
+
+为了彻底消除 AI 经由 Markdown 转换写入 Tagloom 时的结构失真与能力阉割，同时让内置 `AgentHarness` 与外部 MCP/CLI Agent 共享统一规范，本节确立 ADR-023 架构升级：
+
+1. **自研 `AgentHarness` 通用 Skills 子系统**：
+   - `AgentHarness` 保持 100% 纯 KMP 自研实现（无第三方 Agent 框架依赖），在 `core` 引入 `AgentSkillDefinition`、`AgentSkillProvider` 扩展端口（为未来工作区自定义 Skill 预留）与 `AgentSkillRegistry`。
+   - 系统提示词只放精简 Skill 目录（名称 + 适用场景），正文规范不常驻占用上下文窗口；模型通过只读工具 `read_skill(name, section?)` 按需拉取目标 Skill 全文或小节。
+   - 首发内置并同源导出 `skills/tagloom-note-authoring/SKILL.md` 与 `skills/tagloom-memory-management/SKILL.md`，MCP/CLI 同步提供 `list_skills` 与 `read_skill`。
+2. **严格原生 `Block` + `RichText.runs` JSON 写入与读写对称**：
+   - 新增 `BlockDraft`（`type` + 底层 `content` + 可选 `attributes` + 递归 `children`）与 `BlockDraftCodec`：系统自动分配不透明 `BlockId`、`parentId`、`orderKey`，执行规范化与领域校验，并将不合法字段以精确路径级报错回传给模型自修正。
+   - 内置 Agent 的 `patch_note_blocks` 与 `create_note` 彻底移除 `markdown` 参数只接收 `blocks`；外部 MCP/CLI 主推 `blocks` 并短期兼容 `markdown` 回退。
+   - `get_note` 新增 `format: "compact" | "blocks"` 参数：日常检索沿用紧凑格式省 Token，修改前需要还原或参照原块样式时传 `format: "blocks"` 读取精确底层 JSON。
+3. **原生 `callout` 容器块**：
+   - 新增 `BlockTypes.CALLOUT`（`tone`: `info` / `tip` / `warning` / `danger`，`title: RichText` + 嵌套子块列表），全面打通领域校验、编辑器 `CalloutBlockEditor`、FTS5 索引、同步冲突摘要与 Markdown `> [!tip]` 导入导出。
+4. **原生块提案、WYSIWYG Diff 与 `AgentNoteOrganizer` 对齐**：
+   - `AgentProposalItem` 携带原生 `blocks: List<BlockDraft>?`（可空 `markdown` 仅保留作历史快照兼容）；IDEA 双模原位 Diff 默认「渲染预览」直接使用原生块只读组件呈现 `callout`/`tabs`/`base-table`/`code`/`RichText.runs`，「源码 Diff」展示格式化原生 Block JSON。
+   - `AgentNoteOrganizer`（AI 整理 / 存为新笔记 / 保存后静默建议）同步切换为原生 `optimizedBlocks` 输出，全链路告别有损 Markdown 中转。
+
+---
+
+## 14. 高阶原生块与编辑器语义接入 AI 写作体系（ADR-024）
+
+在 ADR-023 原生 `BlockDraft` + `tagloom-note-authoring` Skill 基础上，ADR-024 将新扩展的高阶块与语义属性无缝并入 AI 读写与审阅闭环：
+
+1. **新增原生 `BlockDraft` 写作支持**：
+   - `diagram`（`_contentType: "diagram"`, `engine: "mermaid"`, `source`, 可选 `caption`）
+   - `math`（`_contentType: "math"`, `expression`, 可选 `caption`）与行内 `InlineMarkTypes.MATH`（`{"type": "math"}`）
+   - `columns` / `column`（`_contentType: "columns"` + 2–4 个 `_contentType: "column"` 子块，支持 `weight` 与递归 `children`，禁止嵌套多栏）
+   - `code-diff`（`_contentType: "code-diff"`, `language?`, `before`, `after`, `beforeLabel?`, `afterLabel?`）
+   - 通用属性 `attributes.defaultCollapsed: true`（表达默认收起的详细日志/排错/FAQ 段落，取代独立 `toggle` 块）与 `note-reference` 的 `attributes.referenceDisplay: "embed"`（配合可选 `blockId` 原位只读嵌入指定笔记或块）。
+2. **附件安全边界不变**：
+   - `image` 与 `file` 仍禁止由 AI 凭空创建或伪造未落盘的 `blobId`；AI 通过 `get_note` 可读取已有附件的 `fileName` 与 `caption` 上下文，并在不破坏 `blobId` 的前提下编辑周边段落或引用说明。
+3. **WYSIWYG 审阅 Diff 与 Skill 零漂移**：
+   - `AgentNativeBlockPreview` 同步支持 `diagram`（原生 Mermaid 预览）、`math`（原生 LaTeX 预览）、`columns`/`column`、`code-diff` 与 `note-reference(embed)`，使 AI 生成的架构图、公式、多栏对照和代码差异在采纳前即可所见即所得审阅。
+   - `TagloomNoteAuthoringSkill` 与仓库 [skills/tagloom-note-authoring/SKILL.md](../skills/tagloom-note-authoring/SKILL.md) 同步更新上述块写法、选择指南与反例，并由单测强制保证字节级零漂移。
+
+---
+
+## 15. 流式连接韧性、等待读秒与 Codex 风格断点恢复（撤回 / 重试）
+
+为消除上游过载（如 `503 UNAVAILABLE`）或慢响应导致的「干等连接、诊断模糊、失败丢进度」痛点，系统在传输层、Harness 状态机与交互层落地以下机制：
+
+1. **精准超时归因与首字前短退避重试**：
+   - `AiStreamErrorClassifier` 与 `SseLineReader` 精确区分 `connect_timeout`、`first_byte_timeout`、`stream_read_timeout`、`request_timeout`、`dns_unresolved`、`tls_handshake_failed`、`connection_refused`、`connection_reset`，杜绝将首字读超时误报为协议或模糊网络错误；
+   - `KtorAiStreamPort` 仅在**尚未向下游产出任何正文、思考或工具事件前**，针对 `HTTP 502/503/504/429` 及首字前断连/超时执行最多 `2` 次短退避自动重试（默认 `1.5s → 3s`，若响应头携带 `Retry-After` 则在 `1s..10s` 内优先遵守），期间发出 `AiStreamEvent.Retrying` 且点「停止」可立即中断退避等待；一旦已发出首个有效事件则严格禁止重试；
+   - `tagloom-daemon` 在 `daemon.log` 中以 UTC ISO 时间戳记录脱敏错误码，不输出任何密钥、提示词或笔记明文。
+2. **等待首字与重试实时视觉反馈**：
+   - `AgentTurnStage` 新增 `RETRYING`，`AgentExecutionTimelineCard` 在 `CONNECTING`（`0..9s` 显示「正在连接模型… Ns」，`≥ 10s` 切为「等待模型首字响应… Ns」）与 `RETRYING`（如「上游繁忙（503），正在第 1/2 次重试… Ns」）阶段提供实时读秒。
+3. **Codex 风格会话保留、自然「继续」与最后一轮「撤回 / 重试」**：
+   - `AgentThreadMessage` 新增向后兼容字段 `errorCode: String? = null`；重试耗尽或手动点「停止」时均经 `NonCancellable` 完整保留本轮用户提问、已完成思考/工具轨迹、部分正文及失败卡片，**绝不强行回填草稿污染输入框**；
+   - `AgentHarnessPromptService` 在历史回放中为中断/失败且正文为空的助手消息补齐紧凑状态与已完成工具摘要，用户直接在输入框发送「继续」即可在四套协议下无缝承接；
+   - `DesktopAgentTurnRollbackService` 与 `/v1/daemon/rpc/agentHarness.rollbackLastTurn` 仅对未被压缩游标锁定的**最后一轮**开放「撤回」与「重试」（重试 = 撤回本轮改动 + 按作曲框当前模型与思考档位原样重发）：自动逆序回滚本轮未撤销的 `AUTO_APPLY` 直写笔记，若目标笔记事后已被用户手工二次编辑或设为 `LOCKED`，严格保留手动内容并通过提示条告知，绝不强行覆盖。

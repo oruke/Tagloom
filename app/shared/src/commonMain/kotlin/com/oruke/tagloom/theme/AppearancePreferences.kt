@@ -33,6 +33,14 @@ enum class ThemeMode {
 data class AppearancePreferences(
     /** 当前设备选定的主题模式，默认跟随系统。 */
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** 用户拖拽调整后的左侧导航栏宽度（dp）；为空表示使用默认自适应宽度。 */
+    val sidebarWidthDp: Float? = null,
+    /** 用户拖拽调整后的右侧 Agent 伴随栏宽度（dp）；为空表示使用默认自适应宽度。 */
+    val companionWidthDp: Float? = null,
+    /** 用户拖拽调整后的全屏工作台右侧 Diff 审阅面板宽度（dp）；为空表示使用默认自适应宽度。 */
+    val hubDiffWidthDp: Float? = null,
+    /** 编辑区是否启用宽幅铺满布局；为 `false` 时使用标准居中阅读栏宽度。 */
+    val editorFullWidth: Boolean = false,
 )
 
 /**
@@ -92,6 +100,97 @@ class AppearanceSettingsController(
      */
     suspend fun setThemeMode(mode: ThemeMode) {
         val next = preferences.copy(themeMode = mode)
+        preferences = next
+        runCatching { store.save(next) }
+    }
+
+    /**
+     * 在拖拽左侧导航栏期间仅更新内存态宽度，保证 60fps 跟手无磁盘抖动。
+     *
+     * @param widthDp 实时预览宽度（dp）；为空表示重置为默认宽度。
+     */
+    fun previewSidebarWidth(widthDp: Float?) {
+        if (preferences.sidebarWidthDp != widthDp) {
+            preferences = preferences.copy(sidebarWidthDp = widthDp)
+        }
+    }
+
+    /**
+     * 拖拽结束或双击重置后将左侧导航栏宽度持久化至本机设备配置。
+     *
+     * @param widthDp 最终确认宽度（dp）；为空表示恢复默认。
+     */
+    suspend fun saveSidebarWidth(widthDp: Float?) {
+        val next = preferences.copy(sidebarWidthDp = widthDp)
+        preferences = next
+        runCatching { store.save(next) }
+    }
+
+    /**
+     * 在拖拽右侧 Agent 伴随栏期间仅更新内存态宽度。
+     *
+     * @param widthDp 实时预览宽度（dp）；为空表示重置为默认宽度。
+     */
+    fun previewCompanionWidth(widthDp: Float?) {
+        if (preferences.companionWidthDp != widthDp) {
+            preferences = preferences.copy(companionWidthDp = widthDp)
+        }
+    }
+
+    /**
+     * 拖拽结束或双击重置后将右侧 Agent 伴随栏宽度持久化至本机设备配置。
+     *
+     * @param widthDp 最终确认宽度（dp）；为空表示恢复默认。
+     */
+    suspend fun saveCompanionWidth(widthDp: Float?) {
+        val next = preferences.copy(companionWidthDp = widthDp)
+        preferences = next
+        runCatching { store.save(next) }
+    }
+
+    /**
+     * 在拖拽全屏工作台右侧 Diff 审阅面板期间仅更新内存态宽度。
+     *
+     * @param widthDp 实时预览宽度（dp）；为空表示重置为默认宽度。
+     */
+    fun previewHubDiffWidth(widthDp: Float?) {
+        if (preferences.hubDiffWidthDp != widthDp) {
+            preferences = preferences.copy(hubDiffWidthDp = widthDp)
+        }
+    }
+
+    /**
+     * 拖拽结束或双击重置后将全屏工作台右侧 Diff 面板宽度持久化至本机设备配置。
+     *
+     * @param widthDp 最终确认宽度（dp）；为空表示恢复默认。
+     */
+    suspend fun saveHubDiffWidth(widthDp: Float?) {
+        val next = preferences.copy(hubDiffWidthDp = widthDp)
+        preferences = next
+        runCatching { store.save(next) }
+    }
+
+    /**
+     * 切换编辑区「标准居中阅读宽度 / 宽幅铺满布局」并即时持久化至本机设备配置。
+     *
+     * @param fullWidth 为 `true` 时切换宽幅铺满，为 `false` 时恢复标准居中阅读宽度。
+     */
+    suspend fun setEditorFullWidth(fullWidth: Boolean) {
+        if (preferences.editorFullWidth == fullWidth) return
+        val next = preferences.copy(editorFullWidth = fullWidth)
+        preferences = next
+        runCatching { store.save(next) }
+    }
+
+    /**
+     * 将全部可拖拽分栏宽度重置为自适应默认值并持久化至本机配置。
+     */
+    suspend fun resetPanelWidths() {
+        val next = preferences.copy(
+            sidebarWidthDp = null,
+            companionWidthDp = null,
+            hubDiffWidthDp = null,
+        )
         preferences = next
         runCatching { store.save(next) }
     }

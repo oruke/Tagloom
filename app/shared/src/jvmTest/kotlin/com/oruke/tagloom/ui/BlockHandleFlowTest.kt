@@ -360,7 +360,7 @@ class BlockHandleFlowTest {
 
     /** @param english 是否按英文资源触发真实保存。 */
     private fun ComposeUiTest.save(english: Boolean = false) {
-        onNodeWithText("⋯").performClick()
+        onNodeWithTag("editor-more-button").performClick()
         onNode(hasText(if (english) "Save now" else "立即保存", substring = true) and hasClickAction()).performClick()
         waitUntil(timeoutMillis = 15_000) {
             onAllNodesWithText(if (english) "Saved" else "已保存").fetchSemanticsNodes().isNotEmpty()

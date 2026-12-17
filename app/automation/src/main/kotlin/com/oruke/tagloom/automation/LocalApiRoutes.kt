@@ -96,8 +96,26 @@ fun Application.localAutomationApi(
                 val token = call.localBearer()
                 call.respondCall(controller, token, LocalCallInput("create_note", call.receiveLocalJson(JsonObject.serializer())))
             }
-            get("/notes/{noteId}") { call.respondCall(controller, call.localBearer(), LocalCallInput("get_note",
-                buildJsonObject { put("noteId", call.localId("noteId")) })) }
+            get("/notes/{noteId}") {
+                val args = buildJsonObject {
+                    put("noteId", call.localId("noteId"))
+                    call.request.queryParameters["format"]?.takeIf(String::isNotBlank)?.let { put("format", it) }
+                    call.request.queryParameters["offset"]?.let { put("offset", call.pageInteger("offset", 0, 0..1_000_000)) }
+                    call.request.queryParameters["limit"]?.let { put("limit", call.pageInteger("limit", 80, 1..200)) }
+                }
+                call.respondCall(controller, call.localBearer(), LocalCallInput("get_note", args))
+            }
+            get("/skills") {
+                call.respondCall(controller, call.localBearer(), LocalCallInput("list_skills"))
+            }
+            get("/skills/{name}") {
+                val skillName = call.localId("name")
+                val args = buildJsonObject {
+                    put("name", skillName)
+                    call.request.queryParameters["section"]?.takeIf(String::isNotBlank)?.let { put("section", it) }
+                }
+                call.respondCall(controller, call.localBearer(), LocalCallInput("read_skill", args))
+            }
             put("/notes/{noteId}") {
                 val token = call.localBearer()
                 val args = call.receiveLocalJson(JsonObject.serializer())

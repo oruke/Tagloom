@@ -322,6 +322,36 @@
     <string name="editor_block_command_quote_label">Quote</string>
     <string name="editor_block_command_quote_description">Emphasize quoted text</string>
     <string name="editor_block_command_quote_keywords">quote</string>
+    <string name="editor_block_command_callout_label">Callout</string>
+    <string name="editor_block_command_callout_description">Highlighted container card with icon, title, and nested blocks</string>
+    <string name="editor_block_command_callout_keywords">callout,tip,info,warning,danger,note,alert</string>
+    <string name="editor_block_command_diagram_label">Diagram (Mermaid)</string>
+    <string name="editor_block_command_diagram_description">Offline Mermaid flowchart, sequence, state, class, ER, pie, or mindmap</string>
+    <string name="editor_block_command_diagram_keywords">diagram,mermaid,flowchart,sequence,er,mindmap,chart</string>
+    <string name="editor_block_command_math_label">Math Equation</string>
+    <string name="editor_block_command_math_description">Offline block LaTeX equation renderer</string>
+    <string name="editor_block_command_math_keywords">math,latex,equation,formula,tex</string>
+    <string name="editor_block_command_columns_label">Columns</string>
+    <string name="editor_block_command_columns_description">Side-by-side 2 to 4 columns with responsive narrow stacking</string>
+    <string name="editor_block_command_columns_keywords">columns,column,layout,grid,split</string>
+    <string name="editor_block_command_code_diff_label">Code Diff</string>
+    <string name="editor_block_command_code_diff_description">Before/after code and config diff with split and unified modes</string>
+    <string name="editor_block_command_code_diff_keywords">diff,code-diff,compare,patch,before,after</string>
+    <string name="editor_block_command_image_label">Image</string>
+    <string name="editor_block_command_image_description">Encrypt and embed an image attachment in this note</string>
+    <string name="editor_block_command_image_keywords">image,img,photo,picture,screenshot</string>
+    <string name="editor_block_command_file_label">File Attachment</string>
+    <string name="editor_block_command_file_description">Encrypt and attach a local file (up to 20 MB)</string>
+    <string name="editor_block_command_file_keywords">file,attachment,pdf,upload,blob</string>
+    <string name="editor_block_command_embed_label">Embed Note / Block</string>
+    <string name="editor_block_command_embed_description">Live read-only transclusion of another note or specific block</string>
+    <string name="editor_block_command_embed_keywords">embed,transclude,reference,note,quote-note</string>
+    <string name="editor_callout_tone_info">Info</string>
+    <string name="editor_callout_tone_tip">Tip</string>
+    <string name="editor_callout_tone_warning">Warning</string>
+    <string name="editor_callout_tone_danger">Danger</string>
+    <string name="editor_callout_title_placeholder">Callout title (optional)</string>
+    <string name="editor_callout_add_block">Add block inside callout</string>
     <string name="editor_block_command_code_label">Code block</string>
     <string name="editor_block_command_code_description">Preserve newlines and monospaced formatting</string>
     <string name="editor_block_command_code_keywords">code</string>
@@ -614,4 +644,20 @@
         <item quantity="one">This tab contains %1$d content block.</item>
         <item quantity="other">This tab contains %1$d content blocks.</item>
     </plurals>
+
+    <!-- 置顶笔记顶栏与大纲面板的图标提示及本地化文案。 -->
+    <string name="editor_topbar_scroll_to_top">Scroll to top</string>
+    <string name="editor_topbar_outline_open">Show outline</string>
+    <string name="editor_topbar_outline_close">Hide outline</string>
+    <string name="editor_topbar_outline_empty">No headings in this note</string>
+    <string name="editor_topbar_export_tooltip">Export note (Markdown / HTML / PDF / Word)</string>
+    <string name="editor_outline_title">Outline</string>
+    <string name="editor_outline_collapse_all">Collapse all headings</string>
+    <string name="editor_outline_expand_all">Expand all</string>
+    <string name="editor_outline_pin">Pin outline panel</string>
+    <string name="editor_outline_unpin">Unpin outline</string>
+    <string name="editor_outline_close">Close outline panel</string>
+    <string name="editor_outline_fold_section">Collapse section</string>
+    <string name="editor_outline_unfold_section">Expand section</string>
+    <string name="editor_ai_policy_tooltip">%1$s · %2$s</string>
 </resources>

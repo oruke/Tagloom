@@ -65,6 +65,8 @@ object AgentAuthorizationService {
         AgentToolName.GET_SAVED_QUERIES,
         AgentToolName.GET_SAVED_QUERY,
         AgentToolName.MEMORY_BOOTSTRAP,
+        AgentToolName.LIST_SKILLS,
+        AgentToolName.READ_SKILL,
         -> AgentPermissionScope.READ_NOTES
 
         AgentToolName.SUGGEST_TAGS,

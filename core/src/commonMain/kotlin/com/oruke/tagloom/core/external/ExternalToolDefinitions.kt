@@ -43,7 +43,71 @@ object ExternalToolDefinitions {
         put("type", "string"); put("maxLength", 128)
         put("description", "单自定义笔记类型 ID；传空字符串表示清除自定义笔记类型仅保留内置根 Note。")
     }
-    /** 单条按稳定 BlockId 局部增删改段落的操作 Schema。 */
+    /** 原生结构化 Block 草稿数组 Schema（支持递归 children，兼容 OpenAI/Anthropic/Gemini 四协议）。 */
+    internal val blockDraftArray: JsonObject = buildJsonObject {
+        put("type", "array")
+        put(
+            "description",
+            "Tagloom 原生 Block 草稿数组（每项包含 type、含 _contentType 的 content、可选 attributes 与递归 children；详细规范请先调用 read_skill(name=\"tagloom-note-authoring\")）。",
+        )
+        put("minItems", 1)
+        put("maxItems", 200)
+        put(
+            "items",
+            buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put(
+                            "type",
+                            buildJsonObject {
+                                put("type", "string")
+                                put(
+                                    "description",
+                                    "Block 类型：paragraph/heading/bulleted-list/numbered-list/todo/quote/callout/code/divider/note-reference/tabs/tab/base-table",
+                                )
+                            },
+                        )
+                        put(
+                            "content",
+                            buildJsonObject {
+                                put("type", "object")
+                                put(
+                                    "description",
+                                    "底层 BlockContent 对象，必须包含匹配 _contentType 与对应结构字段（如 richText.runs、tone/title、language/text 等）。",
+                                )
+                            },
+                        )
+                        put(
+                            "attributes",
+                            buildJsonObject {
+                                put("type", "object")
+                                put("description", "可选扩展属性对象。")
+                            },
+                        )
+                        put(
+                            "children",
+                            buildJsonObject {
+                                put("type", "array")
+                                put("description", "可选嵌套子块草稿数组（用于 callout 子块、tabs->tab->子块或多级列表）。")
+                                put(
+                                    "items",
+                                    buildJsonObject {
+                                        put("type", "object")
+                                        put("description", "递归嵌套的 BlockDraft 对象（同外层 type/content/children 结构）。")
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+                put("required", JsonArray(listOf(JsonPrimitive("type"), JsonPrimitive("content"))))
+                put("additionalProperties", false)
+            },
+        )
+    }
+    /** 单条按稳定 BlockId 局部增删改段落的操作 Schema（主推原生 blocks，外部旧脚本兼容 markdown 回退）。 */
     private val blockPatchOperation = buildJsonObject {
         put("type", "object")
         put(
@@ -68,11 +132,51 @@ object ExternalToolDefinitions {
                     },
                 )
                 put("blockId", id)
+                put("blocks", blockDraftArray)
                 put("markdown", text())
             },
         )
         put("required", JsonArray(listOf(JsonPrimitive("op"))))
         put("additionalProperties", false)
+    }
+    /** 仅暴露原生 blocks（彻底移除 markdown）的单条块补丁 Schema，供内置 AgentHarness 强制使用。 */
+    internal val nativeOnlyBlockPatchOperations: JsonObject = buildJsonObject {
+        put("type", "array")
+        put("minItems", 1)
+        put("maxItems", 50)
+        put(
+            "items",
+            buildJsonObject {
+                put("type", "object")
+                put(
+                    "properties",
+                    buildJsonObject {
+                        put(
+                            "op",
+                            buildJsonObject {
+                                put("type", "string")
+                                put(
+                                    "enum",
+                                    JsonArray(
+                                        listOf(
+                                            "replace_block",
+                                            "insert_after_block",
+                                            "prepend_blocks",
+                                            "append_blocks",
+                                            "remove_block",
+                                        ).map(::JsonPrimitive),
+                                    ),
+                                )
+                            },
+                        )
+                        put("blockId", id)
+                        put("blocks", blockDraftArray)
+                    },
+                )
+                put("required", JsonArray(listOf(JsonPrimitive("op"))))
+                put("additionalProperties", false)
+            },
+        )
     }
     /** 有界局部块补丁操作数组 Schema。 */
     private val blockPatchOperations = buildJsonObject {
@@ -88,8 +192,13 @@ object ExternalToolDefinitions {
             pagination + mapOf("query" to text()), listOf("query")),
         entry(AgentToolName.QUERY_NOTES, "query_notes", "按类型 ID、文本和属性规范 JSON 精确匹配查询，筛选条件取交集。",
             pagination + mapOf("text" to text(), "tagIds" to tagIds, "properties" to objectValue)),
-        entry(AgentToolName.GET_NOTE, "get_note", "读取授权笔记、Block、RichText 与 revision；revision 用于后续更新。",
-            mapOf("noteId" to id), listOf("noteId")),
+        entry(AgentToolName.GET_NOTE, "get_note", "读取授权笔记、Block、RichText 与 revision；支持 format=blocks（完整底层结构）或 compact（紧凑文本带 blockId 锚点）及分页参数。",
+            mapOf(
+                "noteId" to id,
+                "format" to enumOf("blocks", "compact"),
+                "offset" to intRange(0, 1_000_000, 0),
+                "limit" to intRange(1, 200, 80),
+            ), listOf("noteId")),
         entry(AgentToolName.GET_BLOCK, "get_block", "读取授权笔记中的一个 Block 与笔记 revision。",
             mapOf("noteId" to id, "blockId" to id), listOf("noteId", "blockId")),
         entry(AgentToolName.GET_BACKLINKS, "get_backlinks", "分页读取可访问来源笔记的反向链接。",
@@ -107,8 +216,8 @@ object ExternalToolDefinitions {
             pagination + mapOf("text" to text(), "noteId" to id)),
         entry(AgentToolName.SUGGEST_PROPERTIES, "suggest_properties", "根据笔记类型继承计算当前笔记的有效默认值，不直接写入。",
             mapOf("noteId" to id), listOf("noteId")),
-        entry(AgentToolName.CREATE_NOTE, "create_note", "从 Markdown 创建带可选笔记类型与结构化属性的笔记；先返回预览，由持有者确认后写入。",
-            mapOf("title" to text(), "markdown" to text(), "tagIds" to tagIds, "propertyUpdates" to objectValue), listOf("title"), readOnly = false),
+        entry(AgentToolName.CREATE_NOTE, "create_note", "创建带可选笔记类型、结构化属性与原生 blocks（推荐，详查 read_skill(\"tagloom-note-authoring\")）的笔记；外部旧调用暂兼容 markdown 回退。",
+            mapOf("title" to text(), "blocks" to blockDraftArray, "markdown" to text(), "tagIds" to tagIds, "propertyUpdates" to objectValue), listOf("title"), readOnly = false),
         entry(AgentToolName.UPDATE_NOTE, "update_note", "凭 expectedRevision 更新标题、Markdown 或完整 Note（含 Block 和属性）；先预览再确认。",
             mapOf("noteId" to id, "expectedRevision" to text(), "title" to text(), "markdown" to text(), "note" to objectValue),
             listOf("noteId", "expectedRevision"), readOnly = false),
@@ -118,7 +227,7 @@ object ExternalToolDefinitions {
         entry(
             AgentToolName.PATCH_NOTE_BLOCKS,
             "patch_note_blocks",
-            "凭 expectedRevision 按稳定 BlockId 局部替换、插入、前插、追加或移除段落，完整保留其余未改动段落的稳定 BlockId、表格与双链；先生成冻结提案，确认后原子落盘。",
+            "凭 expectedRevision 按稳定 BlockId 局部替换、插入、前插、追加或移除段落（优先传原生 blocks JSON，完整支持 callout/tabs/base-table/RichText.runs 并保留未改动 BlockId）；详查 read_skill(\"tagloom-note-authoring\")。",
             mapOf("noteId" to id, "expectedRevision" to text(), "operations" to blockPatchOperations),
             listOf("noteId", "expectedRevision", "operations"),
             readOnly = false,
@@ -205,6 +314,22 @@ object ExternalToolDefinitions {
                 "supersededByNoteId" to id,
             ),
             readOnly = false,
+        ),
+        entry(
+            AgentToolName.LIST_SKILLS,
+            "list_skills",
+            "列出 Tagloom 官方内置及扩展 Agent Skills 目录（含适用时机与可按需拉取的小节列表）。",
+            emptyMap(),
+        ),
+        entry(
+            AgentToolName.READ_SKILL,
+            "read_skill",
+            "按名称（及可选小节）读取 Tagloom Agent Skill 完整权威规范，例如 tagloom-note-authoring（原生 Block/RichText JSON 写作规范）或 tagloom-memory-management（长期记忆规范）。",
+            mapOf(
+                "name" to shortText(),
+                "section" to shortText(),
+            ),
+            listOf("name"),
         ),
     )
 

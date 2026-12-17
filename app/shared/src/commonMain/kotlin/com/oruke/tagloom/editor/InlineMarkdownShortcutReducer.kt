@@ -40,6 +40,7 @@ internal object InlineMarkdownShortcutReducer {
             findToken(prefix, "**", InlineMarkTypes.BOLD),
             findToken(prefix, "~~", InlineMarkTypes.STRIKETHROUGH),
             findToken(prefix, "`", InlineMarkTypes.CODE),
+            findMathToken(prefix),
             findItalicToken(prefix),
         ).firstOrNull { candidate -> candidate != null } ?: return null
         val replacement = RichText(
@@ -88,6 +89,29 @@ internal object InlineMarkdownShortcutReducer {
             return null
         }
         return MarkdownInlineToken(opening, prefix.length, content, markType)
+    }
+
+    /**
+     * 寻找刚闭合的单美元行内数学公式 `$expr$`，并按边界规则排除双美元与价格文本（如 `$100`）。
+     *
+     * @param prefix 截止光标的文本。
+     * @return 合法行内公式 token；不存在时为空。
+     */
+    private fun findMathToken(prefix: String): MarkdownInlineToken? {
+        if (!prefix.endsWith('$') || prefix.endsWith("$$") || prefix.length < 3 || isEscaped(prefix, prefix.length - 1)) {
+            return null
+        }
+        val opening = prefix.lastIndexOf('$', prefix.length - 2)
+        if (opening < 0 || isEscaped(prefix, opening)) return null
+        if (opening > 0 && prefix[opening - 1] == '$') return null
+        val content = prefix.substring(opening + 1, prefix.length - 1)
+        if (content.isEmpty() || content.first().isWhitespace() || content.last().isWhitespace() || '\n' in content) {
+            return null
+        }
+        val looksLikeCurrency = content.first().isDigit() && content.any(Char::isWhitespace) &&
+            !content.any { ch -> ch in "\\^_=+-*/()" }
+        if (looksLikeCurrency) return null
+        return MarkdownInlineToken(opening, prefix.length, content, InlineMarkTypes.MATH)
     }
 
     /**

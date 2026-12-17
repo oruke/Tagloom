@@ -1,6 +1,5 @@
 package com.oruke.tagloom.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -16,22 +15,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.oruke.tagloom.core.model.AttachmentBlockContent
 import com.oruke.tagloom.core.model.BaseTableBlockContent
 import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.BlockId
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnsBlockContent
 import com.oruke.tagloom.core.model.DatabaseBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.DividerBlockContent
+import com.oruke.tagloom.core.model.HeadingBlockContent
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.TabsBlockContent
 import com.oruke.tagloom.editor.EditorCursorTarget
+import com.oruke.tagloom.editor.EditorFoldingEngine
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.editableRichText
 import com.oruke.tagloom.editor.insertBlockAfter
+import com.oruke.tagloom.editor.visibleRootEditorBlocks
 
 /**
  * 渲染连续文档中的 Block，并在完整命中区域内提供统一操作手柄。
@@ -75,21 +88,76 @@ internal fun EditorBlockRow(
     var firstLineCenter by remember(block.id, block.type, linkEntryVisible) { mutableStateOf<Dp?>(null) }
     var actionMenuOpen by remember(block.id) { mutableStateOf(false) }
     var typeMenuOpen by remember(block.id) { mutableStateOf(false) }
-    val citedHighlight = LocalWorkspaceAgentHarness.current?.highlightedCitation?.let {
+    val agentHarness = LocalWorkspaceAgentHarness.current
+    val citedHighlight = agentHarness?.highlightedCitation?.let {
         it.noteId == state.selectedDocumentId && it.blockId == block.id
     } == true
-    val citationModifier = if (citedHighlight) {
-        Modifier
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f), MaterialTheme.shapes.small)
+    val quotedInComposer = agentHarness?.activeQuotedBlockIdsFor(state.selectedDocumentId)?.contains(block.id) == true
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val citationModifier = when {
+        citedHighlight -> Modifier
+            .drawBehind {
+                val padLeft = 11.dp.toPx()
+                val padRight = 6.dp.toPx()
+                val padV = 3.dp.toPx()
+                drawRoundRect(
+                    color = primaryContainer.copy(alpha = 0.36f),
+                    topLeft = Offset(-padLeft, -padV),
+                    size = Size(size.width + padLeft + padRight, size.height + padV * 2),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                )
+                if (quotedInComposer) {
+                    drawRoundRect(
+                        color = primaryColor,
+                        topLeft = Offset(-9.dp.toPx(), 1.dp.toPx()),
+                        size = Size(3.dp.toPx(), (size.height - 2.dp.toPx()).coerceAtLeast(12.dp.toPx())),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
+            }
             .testTag("cited-highlighted-block-${block.id.value}")
-    } else {
-        Modifier
+        quotedInComposer -> Modifier
+            .drawBehind {
+                val padLeft = 11.dp.toPx()
+                val padRight = 6.dp.toPx()
+                val padV = 3.dp.toPx()
+                drawRoundRect(
+                    color = primaryContainer.copy(alpha = 0.16f),
+                    topLeft = Offset(-padLeft, -padV),
+                    size = Size(size.width + padLeft + padRight, size.height + padV * 2),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = primaryColor.copy(alpha = 0.82f),
+                    topLeft = Offset(-9.dp.toPx(), 1.dp.toPx()),
+                    size = Size(3.dp.toPx(), (size.height - 2.dp.toPx()).coerceAtLeast(12.dp.toPx())),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                )
+            }
+            .testTag("composer-quoted-block-${block.id.value}")
+        else -> Modifier
     }
+    val foldState = LocalEditorFoldState.current
+    val currentNote = state.selectedDocument?.note
+    val activeBlocks = remember(currentNote?.blocks) { currentNote?.blocks.orEmpty().filterNot(Block::deleted) }
+    val childrenByParent = remember(activeBlocks) { activeBlocks.groupBy(Block::parentId) }
+    val rootBlocksForFold = remember(currentNote) { currentNote?.let { state.visibleRootEditorBlocks(it) }.orEmpty() }
+    val showFoldChevron = foldState != null &&
+        block.content !is CalloutBlockContent &&
+        EditorFoldingEngine.canFold(block, rootBlocksForFold, childrenByParent)
+    val isFolded = foldState?.isCollapsed(block) == true
+    val foldedSelfSummary = isFolded && EditorFoldingEngine.isSelfSummaryFoldable(block)
+    val foldedHeadingCount = if (isFolded && block.content is HeadingBlockContent) {
+        EditorFoldingEngine.countHeadingSectionBlocks(block, rootBlocksForFold)
+    } else 0
+
+    val nestedInContainer = LocalBlockDragContainer.current != null
+
     BlockDragFrame(block) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(citationModifier)
                 .padding(start = (depth * 22).dp, top = blockTopSpacing(block), bottom = blockBottomSpacing(block))
                 .hoverable(interactionSource),
         ) {
@@ -115,9 +183,29 @@ internal fun EditorBlockRow(
                         },
                     )
                 },
+                foldControl = if (showFoldChevron) {
+                    { foldModifier ->
+                        EditorBlockFoldButton(
+                            collapsed = isFolded,
+                            rowEmphasized = hovered || active,
+                            onToggle = { foldState.toggle(block) },
+                            testTag = "block-fold-${block.id.value}",
+                            modifier = foldModifier,
+                        )
+                    }
+                } else {
+                    null
+                },
+                compactWhenNoFold = nestedInContainer,
             )
-            Box(Modifier.weight(1f)) {
-                if (linkEntryVisible) {
+            Box(Modifier.weight(1f).then(citationModifier)) {
+                if (foldedSelfSummary) {
+                    EditorFoldedSummaryCard(
+                        summaryText = EditorFoldingEngine.collapsedSummaryText(block),
+                        onExpand = { foldState.expand(block.id) },
+                        testTag = "block-folded-summary-${block.id.value}",
+                    )
+                } else if (linkEntryVisible) {
                     LinkEntryForm(links, state, onCursorRequest)
                 } else if (databaseController?.isCreatingBlock(block.id) == true) {
                     DatabaseBlockCreatingPlaceholder()
@@ -141,6 +229,61 @@ internal fun EditorBlockRow(
                         onCreateDatabaseBlock = onCreateDatabaseBlock,
                         onOpenNote = onOpenNote,
                         onSaveRequest = onSaveRequest,
+                    )
+
+                    ColumnsBlockContent -> ColumnsBlockEditor(
+                        state = state,
+                        databaseController = databaseController,
+                        block = block,
+                        cursorRequest = cursorRequest,
+                        commandMenuBlockId = commandMenuBlockId,
+                        onCursorRequest = onCursorRequest,
+                        onCursorConsumed = onCursorConsumed,
+                        onCommandMenuRequest = onCommandMenuRequest,
+                        onCommandMenuDismiss = onCommandMenuDismiss,
+                        onCreateDatabaseBlock = onCreateDatabaseBlock,
+                        onOpenNote = onOpenNote,
+                        onSaveRequest = onSaveRequest,
+                    )
+
+                    is CalloutBlockContent -> CalloutBlockEditor(
+                        state = state,
+                        databaseController = databaseController,
+                        block = block,
+                        content = content,
+                        cursorRequest = cursorRequest,
+                        commandMenuBlockId = commandMenuBlockId,
+                        onCursorRequest = onCursorRequest,
+                        onCursorConsumed = onCursorConsumed,
+                        onCommandMenuRequest = onCommandMenuRequest,
+                        onCommandMenuDismiss = onCommandMenuDismiss,
+                        onCreateDatabaseBlock = onCreateDatabaseBlock,
+                        onOpenNote = onOpenNote,
+                        onSaveRequest = onSaveRequest,
+                    )
+
+                    is DiagramBlockContent -> DiagramBlockEditor(
+                        state = state,
+                        block = block,
+                        content = content,
+                    )
+
+                    is MathBlockContent -> MathBlockEditor(
+                        state = state,
+                        block = block,
+                        content = content,
+                    )
+
+                    is CodeDiffBlockContent -> CodeDiffBlockEditor(
+                        state = state,
+                        block = block,
+                        content = content,
+                    )
+
+                    is AttachmentBlockContent -> AttachmentBlockEditor(
+                        state = state,
+                        block = block,
+                        content = content,
                     )
 
                     is DatabaseBlockContent -> DatabaseBlockEditor(
@@ -167,25 +310,39 @@ internal fun EditorBlockRow(
                     )
 
                     else -> if (block.editableRichText() != null) {
-                        TextBlockContent(
-                            state = state,
-                            block = block,
-                            onFirstLineCenterChanged = { firstLineCenter = it },
-                            cursorRequest = cursorRequest,
-                            commandMenuRequested = commandMenuBlockId == block.id,
-                            onCursorRequest = onCursorRequest,
-                            onCursorConsumed = onCursorConsumed,
-                            onCommandMenuDismiss = onCommandMenuDismiss,
-                            databaseCreationAvailable = databaseController != null,
-                            onCreateDatabaseBlock = onCreateDatabaseBlock,
-                            onSaveRequest = onSaveRequest,
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                TextBlockContent(
+                                    state = state,
+                                    block = block,
+                                    onFirstLineCenterChanged = { firstLineCenter = it },
+                                    cursorRequest = cursorRequest,
+                                    commandMenuRequested = commandMenuBlockId == block.id,
+                                    onCursorRequest = onCursorRequest,
+                                    onCursorConsumed = onCursorConsumed,
+                                    onCommandMenuDismiss = onCommandMenuDismiss,
+                                    databaseCreationAvailable = databaseController != null,
+                                    onCreateDatabaseBlock = onCreateDatabaseBlock,
+                                    onSaveRequest = onSaveRequest,
+                                )
+                            }
+                            if (foldedHeadingCount > 0 && foldState != null) {
+                                EditorFoldedHeadingBadge(
+                                    hiddenCount = foldedHeadingCount,
+                                    onExpand = { foldState.expand(block.id) },
+                                    testTag = "heading-folded-badge-${block.id.value}",
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
                     } else {
                         ReadOnlyBlockPlaceholder(block)
                     }
                 }
             }
-            androidx.compose.foundation.layout.Spacer(Modifier.width(BLOCK_GUTTER_WIDTH))
+            androidx.compose.foundation.layout.Spacer(
+                Modifier.width(if (nestedInContainer) 4.dp else BLOCK_GUTTER_WIDTH),
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.oruke.tagloom.core.ai
 
+import com.oruke.tagloom.core.model.BlockDraft
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.PropertyId
@@ -95,7 +96,11 @@ data class AgentProposalItem(
     val newPropertyValue: JsonElement? = null,
     /** `REPLACE_BLOCK`、`INSERT_AFTER_BLOCK`、`REMOVE_BLOCK` 定位的目标稳定段落 ID。 */
     val targetBlockId: BlockId? = null,
-    /** 块级替换或插入项携带的局部轻量 Markdown 源码。 */
+    /** 原生结构化块草稿载荷（ADR-023 权威写入格式，含嵌套 `children` 与完整 `RichText.runs`）。 */
+    val blocks: List<BlockDraft>? = null,
+    /** `REPLACE_BLOCK` / `REMOVE_BLOCK` 生成提案时冻结的旧块原生结构快照（供 WYSIWYG Diff 与 JSON 源码对照）。 */
+    val oldBlocks: List<BlockDraft>? = null,
+    /** 历史兼容字段：仅用于读取旧版快照遗留的局部 Markdown 源码，新提案统一使用 [blocks]。 */
     val markdown: String? = null,
 ) {
     /** 判断当前变更项是否属于元数据级修改（标题、笔记类型或属性）。 */

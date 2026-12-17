@@ -290,7 +290,7 @@ class EditorClipboardFlowTest {
 
     /** 通过生产菜单保存，并等待事务确认状态。 */
     private fun ComposeUiTest.save() {
-        onNodeWithText("⋯").performClick()
+        onNodeWithTag("editor-more-button").performClick()
         onNode(hasText("立即保存", substring = true) and hasClickAction()).performClick()
         waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
     }

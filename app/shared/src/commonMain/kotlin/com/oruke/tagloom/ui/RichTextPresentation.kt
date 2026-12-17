@@ -46,6 +46,12 @@ private fun InlineMark.toSpanStyle(): SpanStyle? = when (type) {
         fontFamily = FontFamily.Monospace,
         background = Color(0x2271717A),
     )
+    InlineMarkTypes.MATH -> SpanStyle(
+        fontFamily = FontFamily.Serif,
+        fontStyle = FontStyle.Italic,
+        color = Color(0xFF4338CA),
+        background = Color(0x186366F1),
+    )
     InlineMarkTypes.HIGHLIGHT -> SpanStyle(
         background = inlineHighlightColor(attributes[InlineMarkAttributes.COLOR_TOKEN]),
     )

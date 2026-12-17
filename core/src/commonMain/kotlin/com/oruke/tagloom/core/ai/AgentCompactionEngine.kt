@@ -230,8 +230,10 @@ object AgentCompactionEngine {
             }
             appendLine("【早期核验来源】$refs")
         }
-        if (activeRefs.isNotEmpty()) {
-            appendLine("【活跃 @ 引用保留】${activeRefs.joinToString("、") { it.label }}")
+        val combinedRefLabels = (activeRefs.map { it.label } + foldedMessages.flatMap { it.contextRefs }.map { it.label })
+            .distinct()
+        if (combinedRefLabels.isNotEmpty()) {
+            appendLine("【活跃 @ 引用保留】${combinedRefLabels.joinToString("、")}")
         }
         if (pendingProposals.isNotEmpty()) {
             val propDesc = pendingProposals.joinToString("；") { prop ->

@@ -223,9 +223,11 @@ data class AiEmbeddingConfig(
 data class AiAgentPreferences(
     /** 新建会话优先选中的模型复合 ID（对应 [AiModelConfig.id]）；为空或失效时回退首个已启用模型。 */
     val defaultModelId: String? = null,
-    /** 新建会话默认检索暴露范围。 */
-    val defaultScope: AiRetrievalScope = AiRetrievalScope.CITED_ONLY,
-    /** 单轮用户提问允许的最大连续工具调用步数，合法范围 `1..20`。 */
+    /** 异步自动生成会话标题专用的轻量模型复合 ID（对应 [AiModelConfig.id]）；为空时回退当前会话模型。 */
+    val titleModelId: String? = null,
+    /** 新建会话默认检索暴露范围（默认全工作区允许访问笔记自主探索）。 */
+    val defaultScope: AiRetrievalScope = AiRetrievalScope.ALL_NOTES,
+    /** 单轮工具循环软上限；`0` 表示无硬步数上限（依靠智能熔断与压缩治理，默认 `0`），`1..200` 表示显式上限。 */
     val maxToolRounds: Int = DEFAULT_MAX_TOOL_ROUNDS,
     /** 单轮上下文预算最多注入的笔记篇数，合法范围 `1..100`。 */
     val maxNotes: Int = DEFAULT_MAX_NOTES,
@@ -251,6 +253,8 @@ data class AiAgentPreferences(
     val autoInjectCoreMemories: Boolean = true,
     /** 是否允许内置 Agent 在非无痕会话中通过 `memory_remember` / `memory_forget` 免 Diff 直接落盘记忆（默认开启）。 */
     val allowDirectMemoryWrite: Boolean = true,
+    /** 是否在手动保存 `ALLOW` 笔记后于后台静默分析并弹出非阻塞 AI 整理建议条（默认关闭，绝不静默改写正文）。 */
+    val autoSuggestNoteOrganizeOnSave: Boolean = false,
     /** 可选语义向量模型配置，开启后为 `ALLOW` 笔记维护可重建加密 SQLite 向量索引并接入混合检索。 */
     val embedding: AiEmbeddingConfig = AiEmbeddingConfig(),
 ) {
@@ -266,8 +270,8 @@ data class AiAgentPreferences(
     )
 
     companion object {
-        /** 默认单轮最大工具循环步数。 */
-        const val DEFAULT_MAX_TOOL_ROUNDS: Int = 6
+        /** 默认工具循环上限（`0` 表示无硬步数封顶，由循环内压缩与防死循环熔断器治理）。 */
+        const val DEFAULT_MAX_TOOL_ROUNDS: Int = 0
 
         /** 默认单轮最大注入笔记数。 */
         const val DEFAULT_MAX_NOTES: Int = 8
@@ -275,8 +279,8 @@ data class AiAgentPreferences(
         /** 默认单轮最大注入块数。 */
         const val DEFAULT_MAX_BLOCKS: Int = 32
 
-        /** 默认单次注入字符数保护上限。 */
-        const val DEFAULT_MAX_CHARACTERS: Int = 12_000
+        /** 默认单次注入字符数保护基准。 */
+        const val DEFAULT_MAX_CHARACTERS: Int = 32_000
 
         /** 默认触发自动压缩的上下文窗口百分比（80%）。 */
         const val DEFAULT_AUTO_COMPACT_PERCENT: Int = 80

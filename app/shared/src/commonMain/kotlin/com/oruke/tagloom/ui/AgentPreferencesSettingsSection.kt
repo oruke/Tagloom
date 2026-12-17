@@ -59,6 +59,7 @@ internal fun AgentPreferencesSettingsSection(
     var webSearchApiKeyInput by remember { mutableStateOf("") }
     var revealWebSearchKey by remember { mutableStateOf(false) }
     var modelDropdownOpen by remember { mutableStateOf(false) }
+    var titleModelDropdownOpen by remember { mutableStateOf(false) }
 
     val parsedAutoCompact = autoCompactPercentInput.toIntOrNull()
     val parsedRetain = retainPercentInput.toIntOrNull()
@@ -68,9 +69,9 @@ internal fun AgentPreferencesSettingsSection(
 
     val isNumericValid = parsedAutoCompact != null && parsedAutoCompact in 50..95 &&
         parsedRetain != null && parsedRetain in 8..40 && parsedRetain < parsedAutoCompact &&
-        parsedToolRounds != null && parsedToolRounds in 1..16 &&
-        parsedMaxNotes != null && parsedMaxNotes in 1..32 &&
-        parsedMaxBlocks != null && parsedMaxBlocks in 4..128
+        parsedToolRounds != null && parsedToolRounds in 0..200 &&
+        parsedMaxNotes != null && parsedMaxNotes in 1..100 &&
+        parsedMaxBlocks != null && parsedMaxBlocks in 1..500
 
     val trimmedSearchBaseUrl = webSearchBaseUrlInput.trim()
     val isSearchBaseUrlValid = trimmedSearchBaseUrl.isEmpty() ||
@@ -125,6 +126,45 @@ internal fun AgentPreferencesSettingsSection(
                 }
             }
 
+            val selectedTitleModelName = enabledModels.firstOrNull { it.id == prefs.titleModelId }?.displayName
+                ?: stringResource(Res.string.agent_pref_title_model_follow)
+            TagloomSettingRow(
+                title = stringResource(Res.string.agent_pref_title_model_label),
+                description = selectedTitleModelName,
+            ) {
+                Box {
+                    TagloomSecondaryButton(
+                        text = "$selectedTitleModelName ▾",
+                        onClick = { titleModelDropdownOpen = true },
+                        enabled = !snapshot.readOnly && !controller.busy,
+                        modifier = Modifier.testTag("pref_title_model_dropdown"),
+                    )
+                    DropdownMenu(
+                        expanded = titleModelDropdownOpen,
+                        onDismissRequest = { titleModelDropdownOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.agent_pref_title_model_follow)) },
+                            onClick = {
+                                titleModelDropdownOpen = false
+                                saveImmediate { it.copy(titleModelId = null) }
+                            },
+                            modifier = Modifier.testTag("pref_title_model_follow"),
+                        )
+                        enabledModels.forEach { model ->
+                            DropdownMenuItem(
+                                text = { Text(model.displayName) },
+                                onClick = {
+                                    titleModelDropdownOpen = false
+                                    saveImmediate { it.copy(titleModelId = model.id) }
+                                },
+                                modifier = Modifier.testTag("pref_title_model_${model.id}"),
+                            )
+                        }
+                    }
+                }
+            }
+
             TagloomSettingRow(
                 title = stringResource(Res.string.agent_pref_default_scope_label),
             ) {
@@ -156,13 +196,27 @@ internal fun AgentPreferencesSettingsSection(
                         Res.string.agent_pref_general_knowledge_off_desc
                     },
                 ),
-                showDivider = false,
             ) {
                 Switch(
                     checked = prefs.allowGeneralKnowledge,
                     onCheckedChange = { checked -> saveImmediate { it.copy(allowGeneralKnowledge = checked) } },
                     enabled = !snapshot.readOnly && !controller.busy,
                     modifier = Modifier.testTag("pref_general_knowledge_switch"),
+                )
+            }
+
+            TagloomSettingRow(
+                title = stringResource(Res.string.agent_pref_auto_organize_save_title),
+                description = stringResource(Res.string.agent_pref_auto_organize_save_desc),
+                showDivider = false,
+            ) {
+                Switch(
+                    checked = prefs.autoSuggestNoteOrganizeOnSave,
+                    onCheckedChange = { checked ->
+                        saveImmediate { it.copy(autoSuggestNoteOrganizeOnSave = checked) }
+                    },
+                    enabled = !snapshot.readOnly && !controller.busy,
+                    modifier = Modifier.testTag("pref_auto_organize_save_switch"),
                 )
             }
         }

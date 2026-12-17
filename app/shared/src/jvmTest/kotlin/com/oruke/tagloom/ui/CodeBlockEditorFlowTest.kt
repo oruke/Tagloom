@@ -68,7 +68,7 @@ class CodeBlockEditorFlowTest {
                 }
             }
             assertCenteredReadingColumn()
-            onNodeWithText("⋯").performClick()
+            onNodeWithTag("editor-more-button").performClick()
             onNode(hasText("立即保存", substring = true) and hasClickAction()).performClick()
             waitForText("已保存")
         }

@@ -3,10 +3,16 @@ package com.oruke.tagloom.editor
 import com.oruke.tagloom.core.model.AttachmentBlockContent
 import com.oruke.tagloom.core.model.BaseTableBlockContent
 import com.oruke.tagloom.core.model.Block
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnBlockContent
+import com.oruke.tagloom.core.model.ColumnsBlockContent
 import com.oruke.tagloom.core.model.DatabaseBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.DividerBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.NoteReferenceBlockContent
 import com.oruke.tagloom.core.model.RichText
 import com.oruke.tagloom.core.model.RichTextBlockContent
@@ -26,9 +32,15 @@ fun Block.editableRichText(): RichText? = when (val current = content) {
     is TodoBlockContent -> current.richText
     is AttachmentBlockContent -> current.caption
     is BaseTableBlockContent,
+    is CalloutBlockContent,
     is CodeBlockContent,
+    is CodeDiffBlockContent,
+    ColumnsBlockContent,
+    is ColumnBlockContent,
     is DatabaseBlockContent,
+    is DiagramBlockContent,
     DividerBlockContent,
+    is MathBlockContent,
     is NoteReferenceBlockContent,
     is TabBlockContent,
     TabsBlockContent,
@@ -49,9 +61,15 @@ fun Block.withEditableRichText(richText: RichText): Block = copy(
         is TodoBlockContent -> current.copy(richText = richText)
         is AttachmentBlockContent -> current.copy(caption = richText)
         is BaseTableBlockContent,
+        is CalloutBlockContent,
         is CodeBlockContent,
+        is CodeDiffBlockContent,
+        ColumnsBlockContent,
+        is ColumnBlockContent,
         is DatabaseBlockContent,
+        is DiagramBlockContent,
         DividerBlockContent,
+        is MathBlockContent,
         is NoteReferenceBlockContent,
         is TabBlockContent,
         TabsBlockContent,

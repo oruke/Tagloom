@@ -43,9 +43,14 @@ internal object GeminiNativeCodec {
         "\$schema",
         "\$id",
         "\$defs",
+        "\$ref",
         "additionalProperties",
         "default",
         "title",
+        "uniqueItems",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "const",
     )
 
     /**
@@ -103,10 +108,14 @@ internal object GeminiNativeCodec {
                     add(buildJsonObject {
                         put("functionDeclarations", buildJsonArray {
                             request.tools.forEach { tool ->
+                                val sanitizedParams = sanitizeRootParameters(tool.parametersSchema)
                                 add(buildJsonObject {
                                     put("name", tool.name)
                                     put("description", tool.description)
-                                    put("parameters", sanitizeSchema(tool.parametersSchema))
+                                    // Gemini v1beta 禁止对无参函数传入空的 parameters.properties，必须整段省略 parameters。
+                                    if (sanitizedParams != null) {
+                                        put("parameters", sanitizedParams)
+                                    }
                                 })
                             }
                         })
@@ -292,22 +301,67 @@ internal object GeminiNativeCodec {
     }
 
     /**
-     * 递归清理工具参数 JSON Schema 中不被 Gemini 原生协议接受的字段。
+     * 清洗函数声明根级 `parameters` Schema；当清洗后不含任何字段属性（零参工具）时返回 `null` 以便省略整个 `parameters`。
+     *
+     * @param schema 工具原始 JSON Schema。
+     * @return 符合 Gemini `v1beta` 规范的根级 `JsonObject`；零参函数返回 `null`。
+     */
+    private fun sanitizeRootParameters(schema: JsonObject): JsonObject? {
+        val cleaned = sanitizeSchema(schema, isRoot = true) as? JsonObject ?: return null
+        val props = cleaned["properties"] as? JsonObject
+        return if (props == null || props.isEmpty()) null else cleaned
+    }
+
+    /**
+     * 递归清理工具参数 JSON Schema 中不被 Gemini 原生协议接受的字段，并将无明确属性的嵌套自由 `object`
+     * 降级为可携带 JSON 字符串的 `string` 类型，避免触发 `properties should be non-empty for OBJECT type`。
      *
      * @param element 原始 JSON Schema 元素。
+     * @param isRoot 是否为函数声明根级对象。
      * @return 清洗后的 JSON Schema 元素。
      */
-    private fun sanitizeSchema(element: JsonElement): JsonElement = when (element) {
-        is JsonObject -> buildJsonObject {
-            element.forEach { (key, value) ->
-                if (key !in UNSUPPORTED_SCHEMA_KEYS) {
-                    put(key, sanitizeSchema(value))
+    private fun sanitizeSchema(
+        element: JsonElement,
+        isRoot: Boolean = false,
+    ): JsonElement = when (element) {
+        is JsonObject -> {
+            val typeStr = (element["type"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+            val rawProps = element["properties"] as? JsonObject
+            if (!isRoot && typeStr == "object" && (rawProps == null || rawProps.isEmpty())) {
+                val baseDesc = (element["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                val jsonHint = if (baseDesc.isNotEmpty()) {
+                    "$baseDesc (JSON object string, e.g. {\"key\": \"value\"})"
+                } else {
+                    "JSON object string mapping keys to values, e.g. {\"key\": \"value\"}"
+                }
+                buildJsonObject {
+                    put("type", "string")
+                    put("description", jsonHint)
+                }
+            } else {
+                buildJsonObject {
+                    element.forEach { (key, value) ->
+                        if (key !in UNSUPPORTED_SCHEMA_KEYS) {
+                            if (key == "properties" && value is JsonObject) {
+                                put(
+                                    key,
+                                    buildJsonObject {
+                                        value.forEach { (propName, propSchema) ->
+                                            put(propName, sanitizeSchema(propSchema, isRoot = false))
+                                        }
+                                    },
+                                )
+                            } else {
+                                put(key, sanitizeSchema(value, isRoot = false))
+                            }
+                        }
+                    }
                 }
             }
         }
 
         is JsonArray -> buildJsonArray {
-            element.forEach { item -> add(sanitizeSchema(item)) }
+            element.forEach { item -> add(sanitizeSchema(item, isRoot = false)) }
         }
 
         else -> element

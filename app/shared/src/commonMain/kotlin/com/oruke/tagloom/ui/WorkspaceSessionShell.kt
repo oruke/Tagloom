@@ -99,6 +99,7 @@ internal fun WorkspaceSessionShell(
         LocalWorkspaceLinks provides controller.links,
         LocalPropertyOptionCatalog provides controller.propertyOptions,
         LocalWorkspaceAgentHarness provides controller.agentHarness,
+        LocalWorkspaceAttachments provides controller.gateway.attachments,
     ) {
         Box(Modifier.fillMaxSize()) {
             TagloomWorkspaceScreen(
@@ -107,7 +108,19 @@ internal fun WorkspaceSessionShell(
                 supertagController = controller.supertags,
                 databaseController = controller.databaseController,
                 documentFileGateway = documentFileGateway,
-                onSaveRequest = onSave,
+                onSaveRequest = {
+                    val targetNoteId = controller.editorState.selectedDocumentId
+                    onSave()
+                    if (targetNoteId != null &&
+                        controller.agentSettings.snapshot?.config?.preferences?.autoSuggestNoteOrganizeOnSave == true
+                    ) {
+                        coroutineScope.launch {
+                            // 等待手动保存完成写入确认后再异步静默评估元数据建议（仅对 ALLOW 笔记）
+                            delay(250L)
+                            controller.agentHarness.maybeTriggerSaveOrganizeBanner(targetNoteId)
+                        }
+                    }
+                },
                 onRequestAgentSettings = if (controller.agentSettings.available) ({
                     initialSettingsCategory = SettingsCategory.AI
                 }) else null,

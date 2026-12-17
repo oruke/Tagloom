@@ -3,10 +3,12 @@ package com.oruke.tagloom.workspace
 import com.oruke.tagloom.core.agent.AgentNotePolicyGate
 import com.oruke.tagloom.core.agent.AgentPrincipal
 import com.oruke.tagloom.core.agent.AgentToolName
+import com.oruke.tagloom.core.ai.AgentAutoWriteOutcome
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarnessWorkspacePort
 import com.oruke.tagloom.core.ai.AgentProposalToolOutcome
 import com.oruke.tagloom.core.ai.AgentRawSourceCandidate
+import com.oruke.tagloom.core.ai.AgentReadToolCatalog
 import com.oruke.tagloom.core.ai.AgentReadToolExecutionOutcome
 import com.oruke.tagloom.core.ai.AgentResolvedContextPayload
 import com.oruke.tagloom.core.ai.AgentToolTrace
@@ -67,6 +69,102 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
     ): AgentResolvedContextPayload = session.sessionMutex.withLock {
         session.requireOpen()
         contextResolver.resolveLocked(refs, budget)
+    }
+
+    /**
+     * 解析当前编辑器正在查看的笔记轻量定位提示（仅元数据与标题大纲，严禁塞入整篇正文）。
+     */
+    override suspend fun resolveCurrentOpenNoteHint(noteId: ObjectId): String? = session.sessionMutex.withLock {
+        session.requireOpen()
+        contextResolver.resolveCurrentOpenNoteHintLocked(noteId)
+    }
+
+    /**
+     * 执行内置长文渐进式只读工具（`get_note_outline`、`search_in_note`）。
+     */
+    override suspend fun executeBuiltinReadTool(
+        callId: String,
+        toolName: String,
+        argumentsJson: String,
+        retrievalScope: AiRetrievalScope,
+        activeRefs: List<AgentContextRef>,
+        maxResultCharacters: Int,
+    ): AgentReadToolExecutionOutcome = session.sessionMutex.withLock {
+        session.requireOpen()
+        val args = runCatching {
+            CanonicalJson.format.parseToJsonElement(argumentsJson.ifBlank { "{}" }).jsonObject
+        }.getOrElse {
+            return@withLock errorOutcome(callId, toolName, "invalid_arguments", "工具参数 JSON 格式无效")
+        }
+        try {
+            val policyResolver = session.loadAiAccessPolicyResolver()
+            val activeNotes = session.loadActiveNotes().filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.id) }
+            val notesById = activeNotes.associateBy { it.id }
+            val scopeCtx = contextResolver.buildScopedReadContextLocked(retrievalScope, activeRefs, activeNotes, policyResolver)
+            val target = contextResolver.resolveAuthorizedDirectNote(args, notesById, policyResolver, retrievalScope, scopeCtx)
+            when (toolName) {
+                AgentReadToolCatalog.TOOL_GET_NOTE_OUTLINE -> {
+                    val outline = DesktopAgentCompactReader.buildOutline(target, policyResolver.tags)
+                    AgentReadToolExecutionOutcome(
+                        resultJson = clipJson(outline.payload, maxResultCharacters),
+                        sources = outline.sources,
+                        trace = AgentToolTrace(
+                            callId = callId,
+                            toolName = toolName,
+                            summary = "读取「${target.snapshot.payload.title}」大纲 (${outline.headingCount} 个标题 / ${outline.totalBlocks} 段)",
+                            readNoteCount = 1,
+                        ),
+                    )
+                }
+                AgentReadToolCatalog.TOOL_SEARCH_IN_NOTE -> {
+                    val query = ExternalToolArguments.string(args, "query", true)!!
+                    val contextBlocks = ExternalToolArguments.integer(args, "contextBlocks", 2, 0..10)
+                    val found = DesktopAgentCompactReader.searchInNote(
+                        stored = target,
+                        query = query,
+                        contextBlocks = contextBlocks,
+                        maxContentChars = (maxResultCharacters - 800).coerceAtLeast(1_500),
+                    )
+                    AgentReadToolExecutionOutcome(
+                        resultJson = clipJson(found.payload, maxResultCharacters),
+                        sources = found.sources,
+                        trace = AgentToolTrace(
+                            callId = callId,
+                            toolName = toolName,
+                            summary = "在「${target.snapshot.payload.title}」中搜索「${query.take(24)}」命中 ${found.matchCount} 段",
+                            readNoteCount = 1,
+                            readBlockCount = found.matchCount,
+                        ),
+                    )
+                }
+                else -> errorOutcome(callId, toolName, "tool_unavailable", "未知内置阅读工具 $toolName")
+            }
+        } catch (err: ExternalCallException) {
+            val skipped = if (err.code.contains("ai_access_policy")) 1 else 0
+            errorOutcome(callId, toolName, err.code, "拒绝访问 (${err.code})", skipped)
+        }
+    }
+
+    /**
+     * 在 `AUTO_APPLY` 模式下校验并立即原子落盘普通笔记写入，同时生成单步可撤销记录。
+     */
+    override suspend fun executeAutoApplyWrite(
+        callId: String,
+        tool: AgentToolName,
+        argumentsJson: String,
+        assistantMessageId: String,
+        retrievalScope: AiRetrievalScope,
+        activeRefs: List<AgentContextRef>,
+    ): AgentAutoWriteOutcome = session.sessionMutex.withLock {
+        session.requireOpen()
+        DesktopAgentAutoApplyService(session, contextResolver, onMutation).executeAutoApplyLocked(
+            callId = callId,
+            tool = tool,
+            argumentsJson = argumentsJson,
+            assistantMessageId = assistantMessageId,
+            retrievalScope = retrievalScope,
+            activeRefs = activeRefs,
+        )
     }
 
     /**
@@ -188,25 +286,57 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
             .filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.id) }
         val notesById = activeNotes.associateBy { it.id }
         val scopeCtx = contextResolver.buildScopedReadContextLocked(retrievalScope, activeRefs, activeNotes, policyResolver)
-        val limit = ExternalToolArguments.integer(args, "limit", 20, 1..50)
+        // 仅由列表/搜索类工具按需解析 1..50 分页上限，避免提前拦截 `get_note(limit=1..200)` 的长文分页读取。
+        fun listLimit(): Int = ExternalToolArguments.integer(args, "limit", 20, 1..50)
         val offset = ExternalToolArguments.integer(args, "offset", 0, 0..1_000_000)
         val schema = DesktopAgentSchemaService(session, AgentPrincipal("builtin-agent-harness", emptySet()))
 
         return when (tool) {
             AgentToolName.GET_NOTE -> {
                 val target = contextResolver.resolveAuthorizedDirectNote(args, notesById, policyResolver, retrievalScope, scopeCtx)
-                val note = target.snapshot.payload
-                val rev = target.snapshot.header.revision.externalText()
-                val sources = extractNoteSources(target.id, note.title, rev, note.blocks)
+                val format = ExternalToolArguments.string(args, "format")?.trim()?.lowercase() ?: "compact"
+                if (format != "compact" && format != "blocks") {
+                    throw ExternalCallException("invalid_arguments")
+                }
+                val noteOffset = ExternalToolArguments.integer(args, "offset", 0, 0..1_000_000)
+                val noteLimit = ExternalToolArguments.integer(
+                    args,
+                    "limit",
+                    DesktopAgentCompactReader.DEFAULT_PAGE_LIMIT,
+                    1..DesktopAgentCompactReader.MAX_PAGE_LIMIT,
+                )
+                val page = if (format == "blocks") {
+                    DesktopAgentCompactReader.readPaginatedBlocks(
+                        stored = target,
+                        tagsById = policyResolver.tags,
+                        offset = noteOffset,
+                        limit = noteLimit,
+                        maxContentChars = (maxResultCharacters - 1_200).coerceAtLeast(2_000),
+                    )
+                } else {
+                    DesktopAgentCompactReader.readPaginated(
+                        stored = target,
+                        tagsById = policyResolver.tags,
+                        offset = noteOffset,
+                        limit = noteLimit,
+                        maxContentChars = (maxResultCharacters - 1_200).coerceAtLeast(2_000),
+                    )
+                }
+                val rangeLabel = if (page.totalBlocks == 0) {
+                    "空正文"
+                } else {
+                    "第 ${noteOffset + 1}..${noteOffset + page.returnedBlocks} / ${page.totalBlocks} 段"
+                }
+                val formatTag = if (format == "blocks") " · 原生块 JSON" else ""
                 AgentReadToolExecutionOutcome(
-                    resultJson = clipJson(externalNoteJson(target), maxResultCharacters),
-                    sources = sources,
+                    resultJson = clipJson(page.payload, maxResultCharacters),
+                    sources = page.sources,
                     trace = AgentToolTrace(
                         callId = callId,
                         toolName = tool.wireName(),
-                        summary = "精读笔记「${note.title}」",
+                        summary = "分页精读「${target.snapshot.payload.title}」（$rangeLabel$formatTag）",
                         readNoteCount = 1,
-                        readBlockCount = sources.count { it.blockId != null },
+                        readBlockCount = page.returnedBlocks,
                     ),
                 )
             }
@@ -235,42 +365,49 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                 )
             }
             AgentToolName.SEARCH_NOTES, AgentToolName.QUERY_NOTES ->
-                executeIndexSearchTool(callId, tool.wireName(), args, limit, offset, scopeCtx, notesById, maxResultCharacters)
+                executeIndexSearchTool(callId, tool.wireName(), args, listLimit(), offset, scopeCtx, notesById, maxResultCharacters)
             AgentToolName.RUN_SAVED_QUERY -> {
                 val queryId = ExternalToolArguments.string(args, "queryId", true)!!
                 val saved = session.savedQueryLoader.load(session.unlocked)
                     .singleOrNull { it.header.objectId.value == queryId }
                     ?: throw ExternalCallException("not_found")
                 executeIndexSearchTool(
-                    callId, tool.wireName(), savedQueryToSearchArgs(saved.payload), limit, offset,
+                    callId, tool.wireName(), savedQueryToSearchArgs(saved.payload), listLimit(), offset,
                     scopeCtx, notesById, maxResultCharacters,
                     customLabel = "执行保存查询「${saved.payload.name}」",
                 )
             }
             AgentToolName.LIST_NOTES -> {
+                val pageLimit = listLimit()
                 var skippedProtected = 0
                 val discoverable = activeNotes.filter { stored ->
                     if (scopeCtx.discoverableAllowList != null && stored.id !in scopeCtx.discoverableAllowList) {
                         return@filter false
                     }
-                    val allowed = AgentNotePolicyGate.canDiscover(policyResolver.resolveEffectiveNotePolicy(stored.snapshot.payload))
+                    val policy = policyResolver.resolveEffectiveNotePolicy(stored.snapshot.payload)
+                    val allowed = if (stored.id in scopeCtx.explicitlyCitedNoteIds) {
+                        policy != AiAccessPolicy.LOCKED
+                    } else {
+                        AgentNotePolicyGate.canDiscover(policy)
+                    }
                     if (!allowed) skippedProtected += 1
                     allowed
                 }.sortedBy { it.id.value }
-                val page = externalPage(discoverable.map { externalNoteJson(it, includeContent = false) }, limit, offset)
+                val page = externalPage(discoverable.map { externalNoteJson(it, includeContent = false) }, pageLimit, offset)
                 AgentReadToolExecutionOutcome(
                     resultJson = clipJson(page, maxResultCharacters),
                     sources = emptyList(),
                     trace = AgentToolTrace(
                         callId = callId,
                         toolName = tool.wireName(),
-                        summary = "列出可读笔记目录 (${discoverable.size.coerceAtMost(limit)} 篇)",
-                        readNoteCount = discoverable.size.coerceAtMost(limit),
+                        summary = "列出可读笔记目录 (${discoverable.size.coerceAtMost(pageLimit)} 篇)",
+                        readNoteCount = discoverable.size.coerceAtMost(pageLimit),
                         skippedProtectedCount = skippedProtected,
                     ),
                 )
             }
             AgentToolName.GET_BACKLINKS -> {
+                val pageLimit = listLimit()
                 val target = contextResolver.resolveAuthorizedDirectNote(args, notesById, policyResolver, retrievalScope, scopeCtx)
                 val blockFilter = ExternalToolArguments.string(args, "blockId")?.let(::BlockId)
                 val allBacklinks = session.projection.index.backlinks(target.id, blockFilter, setOf(AiAccessPolicy.ALLOW))
@@ -293,7 +430,7 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                             put("linkType", hit.linkType)
                         }
                     },
-                    limit,
+                    pageLimit,
                     offset,
                 )
                 AgentReadToolExecutionOutcome(
@@ -310,7 +447,7 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
             AgentToolName.GET_TAGS -> {
                 val page = externalPage(
                     schema.visibleSchema().tags.map { CanonicalJson.format.encodeToJsonElement(TagDefinition.serializer(), it.payload) },
-                    limit,
+                    listLimit(),
                     offset,
                 )
                 AgentReadToolExecutionOutcome(clipJson(page, maxResultCharacters), emptyList(), AgentToolTrace(callId, tool.wireName(), "读取笔记类型目录"))
@@ -328,7 +465,7 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                         put("query", CanonicalJson.format.encodeToJsonElement(SavedQuery.serializer(), it.payload))
                     }
                 }
-                AgentReadToolExecutionOutcome(clipJson(externalPage(queries, limit, offset), maxResultCharacters), emptyList(), AgentToolTrace(callId, tool.wireName(), "读取已保存查询列表"))
+                AgentReadToolExecutionOutcome(clipJson(externalPage(queries, listLimit(), offset), maxResultCharacters), emptyList(), AgentToolTrace(callId, tool.wireName(), "读取已保存查询列表"))
             }
             AgentToolName.GET_SAVED_QUERY -> {
                 val queryId = ExternalToolArguments.string(args, "queryId", true)!!
@@ -349,7 +486,7 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                 val matched = schema.visibleSchema().tags.map { it.payload }.filter {
                     text.isBlank() || it.name.contains(text, true) || text.contains(it.name, true)
                 }
-                val page = externalPage(matched.map { CanonicalJson.format.encodeToJsonElement(TagDefinition.serializer(), it) }, limit, offset)
+                val page = externalPage(matched.map { CanonicalJson.format.encodeToJsonElement(TagDefinition.serializer(), it) }, listLimit(), offset)
                 AgentReadToolExecutionOutcome(clipJson(page, maxResultCharacters), emptyList(), AgentToolTrace(callId, tool.wireName(), "匹配候选笔记类型"))
             }
             AgentToolName.SUGGEST_PROPERTIES -> {
@@ -408,9 +545,7 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
                 AgentToolTrace(callId, toolName, customLabel ?: "在限定范围内检索笔记 (0 篇)"),
             )
         }
-        val properties = args["properties"]?.let {
-            it as? JsonObject ?: throw ExternalCallException("invalid_arguments")
-        }.orEmpty()
+        val properties = ExternalToolArguments.optionalJsonObject(args, "properties").orEmpty()
         val queryText = ExternalToolArguments.string(args, "query")
             ?: ExternalToolArguments.string(args, "text").orEmpty()
         val query = SearchIndexQuery(
@@ -425,7 +560,13 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
             limit = limit + 1,
             offset = offset,
             allowedNoteIds = scopeCtx.discoverableAllowList,
-            allowedAiPolicies = setOf(AiAccessPolicy.ALLOW),
+            // CITED_ONLY 已通过 allowedNoteIds 收敛到当前打开/显式引用的非 LOCKED 笔记，仅严格排除 LOCKED；
+            // ALL_NOTES 全库检索继续仅自动发现 ALLOW 笔记。
+            allowedAiPolicies = if (scopeCtx.discoverableAllowList != null) {
+                setOf(AiAccessPolicy.ALLOW, AiAccessPolicy.REFERENCE_ONLY)
+            } else {
+                setOf(AiAccessPolicy.ALLOW)
+            },
         )
         val rawHits = session.projection.index.search(query)
             .filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.noteId) }
@@ -450,19 +591,6 @@ internal class DesktopAgentHarnessWorkspaceAdapter(
             sources,
             AgentToolTrace(callId, toolName, label, readNoteCount = pageHits.size, skippedProtectedCount = skipped),
         )
-    }
-
-    /** 从整篇笔记提取最多前 24 个非空段落作为来源候选。 */
-    private fun extractNoteSources(noteId: ObjectId, title: String, revision: String, blocks: List<Block>): List<AgentRawSourceCandidate> {
-        val blockSources = blocks.asSequence()
-            .filter { !it.deleted }
-            .mapNotNull { block ->
-                val text = block.extractPlainText().orEmpty().trim()
-                if (text.isEmpty()) null else AgentRawSourceCandidate(noteId, title, block.id, revision, text)
-            }
-            .take(24)
-            .toList()
-        return blockSources.ifEmpty { listOf(AgentRawSourceCandidate(noteId, title, null, revision, title)) }
     }
 
     /** 将 `SavedQuery` 转为统一索引检索参数对象。 */

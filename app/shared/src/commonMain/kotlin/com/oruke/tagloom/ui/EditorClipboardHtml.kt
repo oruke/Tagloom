@@ -65,6 +65,7 @@ internal object EditorClipboardHtml {
                 InlineMarkTypes.UNDERLINE -> "<u>$rendered</u>"
                 InlineMarkTypes.STRIKETHROUGH -> "<s>$rendered</s>"
                 InlineMarkTypes.CODE -> "<code>$rendered</code>"
+                InlineMarkTypes.MATH -> "<span class=\"math\">$rendered</span>"
                 InlineMarkTypes.HIGHLIGHT -> "<span style=\"background-color:${color(mark, true)}\">$rendered</span>"
                 InlineMarkTypes.TEXT_COLOR -> "<span style=\"color:${color(mark, false)}\">$rendered</span>"
                 InlineMarkTypes.LINK -> {

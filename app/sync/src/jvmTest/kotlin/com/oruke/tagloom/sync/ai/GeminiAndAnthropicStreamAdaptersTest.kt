@@ -1,21 +1,27 @@
 package com.oruke.tagloom.sync.ai
 
+import com.oruke.tagloom.core.ai.AgentReadToolCatalog
+import com.oruke.tagloom.core.ai.AgentWebToolCatalog
 import com.oruke.tagloom.core.ai.AiAuthMode
 import com.oruke.tagloom.core.ai.AiChatMessage
 import com.oruke.tagloom.core.ai.AiChatRole
+import com.oruke.tagloom.core.ai.AiErrorKind
 import com.oruke.tagloom.core.ai.AiFinishReason
 import com.oruke.tagloom.core.ai.AiProtocolKind
 import com.oruke.tagloom.core.ai.AiProviderConnection
+import com.oruke.tagloom.core.ai.AiProviderException
 import com.oruke.tagloom.core.ai.AiStreamEvent
 import com.oruke.tagloom.core.ai.AiStreamRequest
 import com.oruke.tagloom.core.ai.AiThinkingEffort
 import com.oruke.tagloom.core.ai.AiToolCall
 import com.oruke.tagloom.core.ai.AiToolDefinition
+import com.oruke.tagloom.core.external.ExternalToolArguments
 import com.oruke.tagloom.core.protocol.CanonicalJson
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -28,7 +34,9 @@ import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -373,6 +381,129 @@ class GeminiAndAnthropicStreamAdaptersTest {
                 assertEquals(400, completed.usage?.uncachedInputTokens)
                 assertEquals(600, completed.usage?.cacheReadTokens)
                 assertEquals(85, completed.usage?.outputTokens)
+            } finally {
+                port.close()
+            }
+        }
+    }
+
+    /** 验证内置全部工具目录编码为 Gemini 原生声明时不含 `uniqueItems`、空 `OBJECT.properties` 或误删 `title` 参数，并兼容 JSON 字符串属性入参。 */
+    @Test
+    fun encodesAllBuiltinAgentToolsForGeminiWithoutSchemaViolations() {
+        val allTools = AgentReadToolCatalog.allDefinitions +
+            AgentReadToolCatalog.directMemoryWriteDefinitions +
+            AgentWebToolCatalog.definitions
+        val encoded = GeminiNativeCodec.encodeRequest(
+            AiStreamRequest(
+                connection = AiProviderConnection(
+                    connectionId = "conn-gemini",
+                    name = "Gemini",
+                    baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+                    protocol = AiProtocolKind.GEMINI_NATIVE,
+                    authMode = AiAuthMode.KEYSTORE,
+                ),
+                resolvedApiKey = "sample-token",
+                modelId = "gemini-3-pro",
+                messages = listOf(AiChatMessage(AiChatRole.USER, "优化这段笔记")),
+                tools = allTools,
+                thinkingEffort = AiThinkingEffort.HIGH,
+            ),
+        )
+        val root = CanonicalJson.format.parseToJsonElement(encoded).jsonObject
+        val declarations = root["tools"]!!.jsonArray[0].jsonObject["functionDeclarations"]!!.jsonArray
+        assertEquals(allTools.size, declarations.size)
+
+        val byName = declarations.associate {
+            val obj = it.jsonObject
+            (obj["name"] as JsonPrimitive).content to obj
+        }
+
+        // 1. 零参工具 get_workspace_schema 必须省略 parameters
+        assertFalse("parameters" in byName.getValue("get_workspace_schema"))
+
+        // 2. create_note 与 update_note_metadata 的参数名 "title" 必须原样保留在 properties 中
+        val createProps = byName.getValue("create_note")["parameters"]!!.jsonObject["properties"]!!.jsonObject
+        assertTrue("title" in createProps)
+        assertEquals("string", (createProps["propertyUpdates"]!!.jsonObject["type"] as JsonPrimitive).content)
+        val metaProps = byName.getValue("update_note_metadata")["parameters"]!!.jsonObject["properties"]!!.jsonObject
+        assertTrue("title" in metaProps)
+        assertEquals("string", (metaProps["propertyUpdates"]!!.jsonObject["type"] as JsonPrimitive).content)
+        val queryProps = byName.getValue("query_notes")["parameters"]!!.jsonObject["properties"]!!.jsonObject
+        assertEquals("string", (queryProps["properties"]!!.jsonObject["type"] as JsonPrimitive).content)
+
+        // 3. 递归巡检所有函数声明：禁止出现 uniqueItems / additionalProperties / default / 空 object
+        val forbiddenKeys = setOf("uniqueItems", "additionalProperties", "\$schema", "default")
+        fun assertValidGeminiSchemaNode(node: JsonElement, path: String) {
+            if (node is JsonObject) {
+                forbiddenKeys.forEach { bad ->
+                    assertFalse(bad in node, "Found unsupported Gemini key '$bad' at $path")
+                }
+                val typeStr = (node["type"] as? JsonPrimitive)?.contentOrNull?.lowercase()
+                if (typeStr == "object") {
+                    val props = node["properties"] as? JsonObject
+                    assertTrue(props != null && props.isNotEmpty(), "Found empty OBJECT properties at $path")
+                    props.forEach { (propName, propSchema) ->
+                        assertValidGeminiSchemaNode(propSchema, "$path.properties.$propName")
+                    }
+                }
+                node["items"]?.let { assertValidGeminiSchemaNode(it, "$path.items") }
+            }
+        }
+        declarations.forEach { elem ->
+            val decl = elem.jsonObject
+            val name = (decl["name"] as JsonPrimitive).content
+            decl["parameters"]?.let { assertValidGeminiSchemaNode(it, name) }
+        }
+
+        // 4. 验证 ExternalToolArguments.optionalJsonObject 同时兼容原生对象与 JSON 字符串
+        val fromObject = ExternalToolArguments.optionalJsonObject(
+            buildJsonObject { put("propertyUpdates", buildJsonObject { put("p1", "done") }) },
+            "propertyUpdates",
+        )
+        assertNotNull(fromObject)
+        assertEquals("done", (fromObject["p1"] as JsonPrimitive).content)
+
+        val fromJsonString = ExternalToolArguments.optionalJsonObject(
+            buildJsonObject { put("propertyUpdates", """{"p1":"done"}""") },
+            "propertyUpdates",
+        )
+        assertNotNull(fromJsonString)
+        assertEquals("done", (fromJsonString["p1"] as JsonPrimitive).content)
+    }
+
+    /** 验证非 2xx 错误响应仅提取严格白名单内的上游错误标签（如 `INVALID_ARGUMENT`），绝不泄露自由文本正文。 */
+    @Test
+    fun extractsSanitizedUpstreamErrorTagOnNon2xxWithoutLeakingBody() = runBlocking {
+        withLoopbackServer { server, baseUrl ->
+            server.createContext("/v1beta/models/gemini-4:streamGenerateContent") { exchange ->
+                val body = """{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"SECRET_NOTE_TEXT_MUST_NOT_LEAK"}}""".encodeToByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                exchange.sendResponseHeaders(400, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+
+            val port = JvmKtorAiStreamPortFactory.create()
+            try {
+                val error = assertFailsWith<AiProviderException> {
+                    port.stream(
+                        AiStreamRequest(
+                            connection = AiProviderConnection(
+                                connectionId = "conn-gemini",
+                                name = "Gemini",
+                                baseUrl = "$baseUrl/v1beta",
+                                protocol = AiProtocolKind.GEMINI_NATIVE,
+                                authMode = AiAuthMode.KEYSTORE,
+                            ),
+                            resolvedApiKey = "sample-token",
+                            modelId = "gemini-4",
+                            messages = listOf(AiChatMessage(AiChatRole.USER, "hello")),
+                        ),
+                    ).collect {}
+                }
+                assertEquals(AiErrorKind.INVALID_REQUEST, error.kind)
+                assertEquals(400, error.statusCode)
+                assertEquals("http_400_INVALID_ARGUMENT", error.diagnosticCode)
+                assertFalse(error.message.orEmpty().contains("SECRET_NOTE_TEXT"))
             } finally {
                 port.close()
             }

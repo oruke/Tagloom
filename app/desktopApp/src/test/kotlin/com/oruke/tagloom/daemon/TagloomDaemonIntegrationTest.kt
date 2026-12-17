@@ -208,17 +208,40 @@ class TagloomDaemonIntegrationTest {
                     .jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
                     .map { it.jsonObject["name"]!!.jsonPrimitive.content }
                     .toSet()
-                // 未授 EXPORT_NOTES 与危险删除权限时，应精确暴露 23 个工具且隐藏 delete_note / export_note。
-                assertEquals(23, toolNames.size)
+                // 未授 EXPORT_NOTES 与危险删除权限时，应精确暴露 25 个工具（含 list_skills / read_skill）且隐藏 delete_note / export_note。
+                assertEquals(25, toolNames.size)
                 assertTrue("memory_bootstrap" in toolNames && "memory_recall" in toolNames)
                 assertTrue("memory_remember" in toolNames && "memory_forget" in toolNames)
+                assertTrue("list_skills" in toolNames && "read_skill" in toolNames)
                 assertFalse("delete_note" in toolNames || "export_note" in toolNames)
+
+                // 验证 Streamable HTTP /mcp 可实时读取 tagloom-note-authoring 官方写作 Skill 规范。
+                val readSkillRes = rawHttp.post("${host1.loopbackBaseUrl}/mcp") {
+                    header(HttpHeaders.Host, "memory.example.internal")
+                    header(HttpHeaders.Authorization, "Bearer ${grant.token}")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"read_skill","arguments":{"name":"tagloom-note-authoring","section":"examples"}}}""")
+                }
+                assertEquals(HttpStatusCode.OK, readSkillRes.status)
+                val readSkillBody = readSkillRes.bodyAsText()
+                assertTrue(readSkillBody.contains(""""isError":false""") && readSkillBody.contains("callout"))
 
                 val remoteHostDaemon = rawHttp.get("${host1.loopbackBaseUrl}/v1/daemon/status") {
                     header(HttpHeaders.Host, "memory.example.internal")
                     header(HttpHeaders.Authorization, "Bearer ${host1.ownerToken}")
                 }
                 assertEquals(HttpStatusCode.Forbidden, remoteHostDaemon.status)
+
+                // 步骤 5.5：验证瘦客户端经由 /v1/daemon/rpc/agentHarness.rollbackLastTurn 透传撤回最后一轮问答（无痕/持久化协议畅通）。
+                val daemonThread = thinGateway1.agentHarness.createThread(
+                    incognito = false,
+                    initialTitle = "Daemon 撤回联调",
+                )
+                val noTurnError = runCatching {
+                    thinGateway1.agentHarness.rollbackLastTurn(daemonThread.id)
+                }.exceptionOrNull()
+                assertNotNull(noTurnError, "空会话调用 rollbackLastTurn 应经 RPC 返回明确无轮次可撤回错误")
+                assertTrue(noTurnError.message.orEmpty().contains("no_turn_to_rollback"))
 
                 // 步骤 6：锁定工作区后，Agent 调用 MCP 必须收到明确 workspace_locked 错误。
                 thinGateway1.lock()

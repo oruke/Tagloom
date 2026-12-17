@@ -1,0 +1,4 @@
+<!-- AI 权限「仅显式 @ 引用」状态的受限盾牌警示图标。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M12,3 L19,6 L19,11.5 C19,16 15.8,19.4 12,21 C8.2,19.4 5,16 5,11.5 L5,6 Z M12,8.5 L12,13 M12,16 L12.1,16" android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

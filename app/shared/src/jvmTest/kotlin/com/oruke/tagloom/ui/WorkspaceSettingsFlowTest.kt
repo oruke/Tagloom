@@ -74,7 +74,7 @@ class WorkspaceSettingsFlowTest {
             onNodeWithContentDescription("关闭查找").performClick()
 
             // 编辑页只提供笔记操作，安全与备份动作已经迁出更多菜单。
-            onNodeWithText("⋯").performClick()
+            onNodeWithTag("editor-more-button").performClick()
             onNodeWithText("创建密文备份").assertDoesNotExist()
             onNodeWithText("设置本机 PIN 码").assertDoesNotExist()
             onNodeWithText("更换本机 PIN 码").assertDoesNotExist()
@@ -83,7 +83,7 @@ class WorkspaceSettingsFlowTest {
             waitForText("已保存")
 
             // 原工作区全文搜索仍能从更多菜单打开，图标合并不丢失已有搜索能力。
-            onNodeWithText("⋯").performClick()
+            onNodeWithTag("editor-more-button").performClick()
             onNodeWithText("搜索整个工作区").performClick()
             waitForText("仅搜索已确认快照")
             onNodeWithTag("editor-pane").performMouseInput { click(topLeft) }

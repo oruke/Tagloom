@@ -17,6 +17,7 @@ import com.oruke.tagloom.platform.LinkCreationUndoResult
 import com.oruke.tagloom.platform.WorkspaceAgentConfigSnapshot
 import com.oruke.tagloom.platform.WorkspaceAgentProposalCommitOutcome
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
+import com.oruke.tagloom.platform.WorkspaceAgentTurnRollbackOutcome
 import com.oruke.tagloom.platform.WorkspaceConnectionSaveDraft
 import com.oruke.tagloom.platform.WorkspaceDaemonConfigUpdate
 import com.oruke.tagloom.platform.WorkspaceDaemonStatus
@@ -24,8 +25,10 @@ import com.oruke.tagloom.platform.WorkspaceExternalAgentGrant
 import com.oruke.tagloom.platform.WorkspaceExternalAgentGrantCreateRequest
 import com.oruke.tagloom.platform.WorkspaceExternalAgentGrantCreated
 import com.oruke.tagloom.platform.WorkspaceNote
+import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
 import com.oruke.tagloom.platform.WorkspaceOpenResult
 import com.oruke.tagloom.platform.WorkspacePreparedCreation
+import com.oruke.tagloom.platform.WorkspaceSaveAssistantNoteOutcome
 import com.oruke.tagloom.platform.WorkspaceServerRecoveryStatus
 import com.oruke.tagloom.platform.WorkspaceSyncConflict
 import kotlinx.serialization.builtins.ListSerializer
@@ -266,6 +269,8 @@ internal object TagloomDaemonSubRpcDispatcher {
                         retrievalScope = req.retrievalScope,
                         initialContextRefs = req.initialContextRefs,
                         initialTitle = req.initialTitle,
+                        writeMode = req.writeMode,
+                        boundNoteId = req.boundNoteId,
                     ),
                 )
             }
@@ -282,6 +287,7 @@ internal object TagloomDaemonSubRpcDispatcher {
                         thinkingEffort = req.thinkingEffort,
                         retrievalScope = req.retrievalScope,
                         activeContextRefs = req.activeContextRefs,
+                        writeMode = req.writeMode,
                     ),
                 )
             }
@@ -323,7 +329,41 @@ internal object TagloomDaemonSubRpcDispatcher {
                 val req = daemonRpcJson.decodeFromString(DaemonProposalActionRequest.serializer(), body)
                 daemonRpcJson.encodeToString(
                     WorkspaceAgentProposalCommitOutcome.serializer(),
-                    harness.applyProposal(req.threadId, req.proposalId),
+                    harness.applyProposal(req.threadId, req.proposalId, req.applyAll),
+                )
+            }
+            "agentHarness.applyProposalItem" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonProposalApplyItemRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceAgentProposalCommitOutcome.serializer(),
+                    harness.applyProposalItem(req.threadId, req.proposalId, req.itemId),
+                )
+            }
+            "agentHarness.saveAssistantNote" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonSaveAssistantNoteRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceSaveAssistantNoteOutcome.serializer(),
+                    harness.saveAssistantMarkdownAsNewNote(req.markdown, req.fallbackTitle),
+                )
+            }
+            "agentHarness.organizeNoteAsProposal" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonOrganizeNoteRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    DaemonNullableWrapper.serializer(WorkspaceNoteOrganizeOutcome.serializer()),
+                    DaemonNullableWrapper(
+                        harness.organizeNoteAsProposal(
+                            noteId = req.noteId,
+                            allowStyleOptimization = req.allowStyleOptimization,
+                            backgroundSilent = req.backgroundSilent,
+                        ),
+                    ),
+                )
+            }
+            "agentHarness.applyStandaloneProposal" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonApplyStandaloneProposalRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceNote.serializer(),
+                    harness.applyStandaloneProposal(req.proposal, req.onlyItemId, req.applyAll),
                 )
             }
             "agentHarness.compactThread" -> {
@@ -331,6 +371,27 @@ internal object TagloomDaemonSubRpcDispatcher {
                 daemonRpcJson.encodeToString(
                     WorkspaceAgentThreadEntry.serializer(),
                     harness.compactThread(req.threadId, req.activeContextRefs),
+                )
+            }
+            "agentHarness.generateThreadTitle" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonGenerateThreadTitleRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceAgentThreadEntry.serializer(),
+                    harness.generateThreadTitle(req.threadId, req.expectedCurrentTitle),
+                )
+            }
+            "agentHarness.undoAutoAppliedChange" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonUndoAutoAppliedChangeRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceAgentThreadEntry.serializer(),
+                    harness.undoAutoAppliedChange(req.threadId, req.changeId),
+                )
+            }
+            "agentHarness.rollbackLastTurn" -> {
+                val req = daemonRpcJson.decodeFromString(DaemonObjectIdRequest.serializer(), body)
+                daemonRpcJson.encodeToString(
+                    WorkspaceAgentTurnRollbackOutcome.serializer(),
+                    harness.rollbackLastTurn(req.objectId),
                 )
             }
             else -> throw IllegalArgumentException("未知的 Agent 会话 RPC 操作：$op")

@@ -10,13 +10,19 @@ import com.oruke.tagloom.core.model.BaseTableTextCell
 import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.BlockTypes
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnBlockContent
+import com.oruke.tagloom.core.model.ColumnsBlockContent
 import com.oruke.tagloom.core.model.DatabaseBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.DividerBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
 import com.oruke.tagloom.core.model.InlineMark
 import com.oruke.tagloom.core.model.InlineMarkTypes
 import com.oruke.tagloom.core.model.InlineRun
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NoteReferenceBlockContent
 import com.oruke.tagloom.core.model.RichText
@@ -48,8 +54,12 @@ internal object MarkdownExporter {
             lines += ""
         }
 
-        note.blocks.filterNot(Block::deleted).forEach { block ->
-            lines += exportBlock(block, mode, losses)
+        val activeBlocks = note.blocks.filterNot(Block::deleted)
+        val childrenByParent = activeBlocks.groupBy(Block::parentId)
+        val emittedIds = hashSetOf<BlockId>()
+        activeBlocks.forEach { block ->
+            if (block.id in emittedIds) return@forEach
+            lines += exportBlock(block, mode, losses, childrenByParent, emittedIds)
             lines += ""
         }
         if (mode == MarkdownExportMode.TAGLOOM_EXTENDED) {
@@ -93,62 +103,130 @@ internal object MarkdownExporter {
      * @param block 待导出 Block。
      * @param mode 当前导出模式。
      * @param losses 可追加的能力差异集合。
+     * @param childrenByParent 按父节点索引的活动子块映射，供容器块导出内部子树。
+     * @param emittedIds 已随父容器一并导出的 Block ID 集合，防止外层重复输出。
      * @return 一行或多行 Markdown。
      */
     private fun exportBlock(
         block: Block,
         mode: MarkdownExportMode,
         losses: MutableList<MarkdownCapabilityLoss>,
-    ): String = when (val content = block.content) {
-        is HeadingBlockContent -> "${"#".repeat(content.level)} ${exportInline(content.richText, mode, losses, block.id)}"
-        is TodoBlockContent -> "- [${if (content.checked) "x" else " "}] ${exportInline(content.richText, mode, losses, block.id)}"
-        is RichTextBlockContent -> {
-            val prefix = when (block.type) {
-                BlockTypes.BULLETED_LIST -> "- "
-                BlockTypes.NUMBERED_LIST -> "1. "
-                BlockTypes.QUOTE -> "> "
-                else -> ""
+        childrenByParent: Map<BlockId?, List<Block>> = emptyMap(),
+        emittedIds: MutableSet<BlockId> = mutableSetOf(),
+    ): String {
+        emittedIds += block.id
+        return when (val content = block.content) {
+            is HeadingBlockContent -> "${"#".repeat(content.level)} ${exportInline(content.richText, mode, losses, block.id)}"
+            is TodoBlockContent -> "- [${if (content.checked) "x" else " "}] ${exportInline(content.richText, mode, losses, block.id)}"
+            is RichTextBlockContent -> {
+                val prefix = when (block.type) {
+                    BlockTypes.BULLETED_LIST -> "- "
+                    BlockTypes.NUMBERED_LIST -> "1. "
+                    BlockTypes.QUOTE -> "> "
+                    else -> ""
+                }
+                prefix + exportInline(content.richText, mode, losses, block.id)
             }
-            prefix + exportInline(content.richText, mode, losses, block.id)
+            is CodeBlockContent -> "```${content.language.orEmpty()}\n${content.text}\n```"
+            DividerBlockContent -> "---"
+            is AttachmentBlockContent -> {
+                losses += MarkdownCapabilityLoss(
+                    code = "encrypted_attachment_reference",
+                    message = "加密附件只能导出说明，不能生成可移植明文链接",
+                    blockId = block.id,
+                )
+                val label = content.caption.plainText.ifBlank { content.fileName }
+                "[${MarkdownInlineCodec.escapePlain(label)}](tagloom-blob:${content.blobId.value})"
+            }
+            is NoteReferenceBlockContent -> "[Tagloom note ${content.noteId.value}](tagloom-note:${content.noteId.value})"
+            TabsBlockContent -> {
+                losses += MarkdownCapabilityLoss(
+                    code = "tabs_flattened",
+                    message = "Markdown 已按正文顺序展开页签结构，当前活动页签和默认页签不会保留",
+                    blockId = block.id,
+                )
+                ""
+            }
+            is TabBlockContent -> "## ${exportInline(content.title, mode, losses, block.id)}"
+            is CalloutBlockContent -> exportCallout(block, content, mode, losses, childrenByParent, emittedIds)
+            is DiagramBlockContent -> buildString {
+                append("```").append(content.engine).append('\n').append(content.source).append("\n```")
+                val caption = exportInline(content.caption, mode, losses, block.id).trim()
+                if (caption.isNotEmpty()) append("\n\n*").append(caption).append('*')
+            }
+            is MathBlockContent -> buildString {
+                append("$$\n").append(content.expression).append("\n$$")
+                val caption = exportInline(content.caption, mode, losses, block.id).trim()
+                if (caption.isNotEmpty()) append("\n\n*").append(caption).append('*')
+            }
+            ColumnsBlockContent -> {
+                losses += MarkdownCapabilityLoss(
+                    code = "columns_flattened",
+                    message = "Markdown 不原生支持多栏并排容器，已按栏目顺序垂直展开正文",
+                    blockId = block.id,
+                )
+                ""
+            }
+            is ColumnBlockContent -> ""
+            is CodeDiffBlockContent -> "```diff\n${MarkdownCodeDiffCodec.exportUnifiedDiff(content)}\n```"
+            is BaseTableBlockContent -> exportBaseTable(content, mode, losses, block.id)
+            is DatabaseBlockContent -> {
+                losses += MarkdownCapabilityLoss(
+                    code = "database_projection_omitted",
+                    message = "Markdown 不包含动态 Database 投影，仅保留 Tagloom 数据集引用",
+                    blockId = block.id,
+                )
+                "[Tagloom Database](tagloom-database:${content.databaseId.value})"
+            }
+            is UnknownBlockContent -> {
+                losses += MarkdownCapabilityLoss(
+                    code = "unknown_block_omitted",
+                    message = "未知 Block 已以占位文本导出，原始扩展数据仍保留在工作区",
+                    blockId = block.id,
+                )
+                "> [Tagloom 未知 Block：${MarkdownInlineCodec.escapePlain(block.type)}]"
+            }
         }
-        is CodeBlockContent -> "```${content.language.orEmpty()}\n${content.text}\n```"
-        DividerBlockContent -> "---"
-        is AttachmentBlockContent -> {
+    }
+
+    /**
+     * 将原生 Callout 容器及其全部活动子块导出为 GitHub / Obsidian Callout 语法（`> [!tone] 标题`）。
+     *
+     * @param block Callout 容器 Block。
+     * @param content Callout 结构化载荷。
+     * @param mode 当前导出模式。
+     * @param losses 可追加的能力差异集合。
+     * @param childrenByParent 按父节点索引的活动子块映射。
+     * @param emittedIds 已导出 Block ID 集合。
+     * @return 带 `>` 引用前缀的多行 Callout Markdown。
+     */
+    private fun exportCallout(
+        block: Block,
+        content: CalloutBlockContent,
+        mode: MarkdownExportMode,
+        losses: MutableList<MarkdownCapabilityLoss>,
+        childrenByParent: Map<BlockId?, List<Block>>,
+        emittedIds: MutableSet<BlockId>,
+    ): String {
+        if (mode == MarkdownExportMode.STANDARD) {
             losses += MarkdownCapabilityLoss(
-                code = "encrypted_attachment_reference",
-                message = "加密附件只能导出说明，不能生成可移植明文链接",
+                code = "callout_gfm_extension",
+                message = "标准 Markdown 不原生支持提示卡片容器，已按 Callout 扩展语法导出",
                 blockId = block.id,
             )
-            val label = content.caption.plainText.ifBlank { content.fileName }
-            "[${MarkdownInlineCodec.escapePlain(label)}](tagloom-blob:${content.blobId.value})"
         }
-        is NoteReferenceBlockContent -> "[Tagloom note ${content.noteId.value}](tagloom-note:${content.noteId.value})"
-        TabsBlockContent -> {
-            losses += MarkdownCapabilityLoss(
-                code = "tabs_flattened",
-                message = "Markdown 已按正文顺序展开页签结构，当前活动页签和默认页签不会保留",
-                blockId = block.id,
-            )
-            ""
+        val titleText = exportInline(content.title, mode, losses, block.id).trim()
+        val header = if (titleText.isEmpty()) "> [!${content.tone}]" else "> [!${content.tone}] $titleText"
+        val children = childrenByParent[block.id].orEmpty().sortedBy(Block::orderKey)
+        if (children.isEmpty()) return header
+        val bodyLines = mutableListOf(header)
+        children.forEach { child ->
+            val rendered = exportBlock(child, mode, losses, childrenByParent, emittedIds)
+            rendered.split('\n').forEach { line ->
+                bodyLines += if (line.isEmpty()) ">" else "> $line"
+            }
         }
-        is TabBlockContent -> "## ${exportInline(content.title, mode, losses, block.id)}"
-        is BaseTableBlockContent -> exportBaseTable(content, mode, losses, block.id)
-        is DatabaseBlockContent -> {
-            losses += MarkdownCapabilityLoss(
-                code = "database_projection_omitted",
-                message = "Markdown 不包含动态 Database 投影，仅保留 Tagloom 数据集引用",
-                blockId = block.id,
-            )
-            "[Tagloom Database](tagloom-database:${content.databaseId.value})"
-        }
-        is UnknownBlockContent -> {
-            losses += MarkdownCapabilityLoss(
-                code = "unknown_block_omitted",
-                message = "未知 Block 已以占位文本导出，原始扩展数据仍保留在工作区",
-                blockId = block.id,
-            )
-            "> [Tagloom 未知 Block：${MarkdownInlineCodec.escapePlain(block.type)}]"
-        }
+        return bodyLines.joinToString("\n")
     }
 
     /**
@@ -232,6 +310,7 @@ internal object MarkdownExporter {
         run.marks.sortedBy(InlineMark::type).forEach { mark ->
             rendered = when (mark.type) {
                 InlineMarkTypes.CODE -> "`${run.text.replace("`", "\\`")}`"
+                InlineMarkTypes.MATH -> "$${run.text}$"
                 InlineMarkTypes.BOLD -> "**$rendered**"
                 InlineMarkTypes.ITALIC -> "*$rendered*"
                 InlineMarkTypes.STRIKETHROUGH -> "~~$rendered~~"
@@ -274,6 +353,9 @@ internal object MarkdownExporter {
         is TodoBlockContent -> content.richText.runs.flatMap(InlineRun::annotationIds)
         is AttachmentBlockContent -> content.caption.runs.flatMap(InlineRun::annotationIds)
         is TabBlockContent -> content.title.runs.flatMap(InlineRun::annotationIds)
+        is CalloutBlockContent -> content.title.runs.flatMap(InlineRun::annotationIds)
+        is DiagramBlockContent -> content.caption.runs.flatMap(InlineRun::annotationIds)
+        is MathBlockContent -> content.caption.runs.flatMap(InlineRun::annotationIds)
         is BaseTableBlockContent -> buildList {
             addAll(content.title.runs.flatMap(InlineRun::annotationIds))
             addAll(content.columns.flatMap { column -> column.name.runs.flatMap(InlineRun::annotationIds) })

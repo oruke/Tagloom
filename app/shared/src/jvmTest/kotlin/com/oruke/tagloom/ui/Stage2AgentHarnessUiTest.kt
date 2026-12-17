@@ -195,12 +195,16 @@ class Stage2AgentHarnessUiTest {
 
                     runBlocking { device.gateway.lock() }
 
-                    // 3. 窄屏 430x840：验证底部对话抽屉与点击 [1] 跳转原文后的「← 返回 Agent 对话」悬浮胶囊
+                    // 3. 窄屏 430x840：验证底部对话抽屉、分组切换至历史会话及点击 [1] 跳转原文后的「← 返回 Agent 对话」悬浮胶囊
                     runDesktopComposeUiTest(width = 430, height = 840) {
                         setContent { App(capabilities = device.capabilities) }
                         waitForTag("compact-companion-toggle")
                         onNodeWithTag("compact-companion-toggle").performClick()
                         waitForTag("agent-compact-sheet")
+                        // 新伴随栏按当前笔记归属进入专属/空白会话，经顶部下拉切至此前含 [1] 角标的通用会话 threadOldId。
+                        onNodeWithTag("agent-companion-thread-selector").performClick()
+                        waitForTag("agent-companion-thread-item-${threadOldId.value}")
+                        onNodeWithTag("agent-companion-thread-item-${threadOldId.value}").performClick()
                         waitForTag("agent-citation-badge-1")
                         saveScreenshot("stage2-compact-sheet.png")
 

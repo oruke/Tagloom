@@ -1,15 +1,15 @@
 ---
-name: tagloom-memory
+name: tagloom-memory-management
 description: 使用 Tagloom 作为 Agent 跨会话、跨项目的加密长期记忆中心。当开启新会话需要加载用户长期偏好/项目上下文、查找历史决策与踩坑经验，或用户明确要求“记住”、纠正习惯、敲定重要偏好/架构决策/环境事实/排错复盘时主动激活。
 ---
 
 # Tagloom Agent 记忆中心工作流
 
-Tagloom 是用户本地端到端加密且跨设备同步的长期记忆中心与个人知识库。通过已接入的 Tagloom MCP（本地 stdio 或远程 Streamable HTTP `/mcp`）与以下 4 个高层语义工具管理记忆：
+Tagloom 是用户本地端到端加密且跨设备同步的长期记忆中心与个人知识库。通过以下 4 个高层语义工具管理长期记忆（若要精修普通笔记或复杂块排版，请配合读取 `tagloom-note-authoring` Skill）：
 
 - `memory_bootstrap`：会话冷启动，一次加载全部有效「核心常驻（`core`）」记忆、当前项目 `scope` 下的高优摘要与紧凑目录。
-- `memory_recall`：按自然语言查询 + 作用域/分类召回相关记忆（若工作区已配 Embedding 则自动走语义向量 + FTS5 混合融合）；需要联查普通 `ALLOW` 笔记时传入 `includeNotes: true`。
-- `memory_remember`：新建或按 `memoryKey` 原位更新记忆，支持 `supersedesMemoryId` 取代旧条并建双向链接；新建时返回本地 `possibleDuplicates` 提示。
+- `memory_recall`：按自然语言查询 + 作用域/分类召回相关记忆（开启 Embedding 时自动融合语义向量与 FTS5 排名）；需联查普通 `ALLOW` 笔记时传入 `includeNotes: true`。
+- `memory_remember`：新建或按稳定 `memoryKey` 原位更新记忆，支持 `supersedesMemoryId` 取代旧条并建双向链接；新建时返回本地 `possibleDuplicates` 提示。
 - `memory_forget`：软标记过时或已取代记忆，绝不物理删除。
 
 ## 1. 读取与召回纪律
@@ -22,7 +22,7 @@ Tagloom 是用户本地端到端加密且跨设备同步的长期记忆中心与
 
 ### 何时主动调用 `memory_remember`
 
-仅当出现**高信号、跨会话可复用**信息时主动静默写入，并在回复末尾用简短一句告知用户（例如：`已记入 Tagloom 记忆：「编码与注释规范」`）：
+仅当出现**高信号、跨会话可复用**信息时主动写入，并在回复末尾用简短一句告知用户（例如：`已记入 Tagloom 记忆：「编码与注释规范」`）：
 
 - 用户明确说“记住这个”“以后都按这个来”“存到 Tagloom”；
 - 用户纠正了你的行为、沟通风格、代码风格或工作流习惯（`category: "preference"`，`tier: "core"` 或 `"regular"`）；
@@ -33,9 +33,9 @@ Tagloom 是用户本地端到端加密且跨设备同步的长期记忆中心与
 ### 严禁写入的内容
 
 - **绝不写入一次性临时对话流水账**、单次构建日志、临时 TODO 清单；
-- **绝不写入任何明文凭据**：密码、API Key、Bearer Token、SSH 私钥、Cookie、Tagloom Recovery Key（Tagloom 服务端也会确定性拦截明显密钥模式）。
+- **绝不写入任何明文凭据**：密码、API Key、Bearer Token、SSH 私钥、Cookie、Tagloom Recovery Key（Tagloom 也会确定性拦截明显密钥模式）。
 
-### 去重、更新与软失效
+## 3. 去重、原位更新与软失效
 
 1. **优先原位更新**：对长期演进的主题（如用户编码习惯、某项目构建环境），分配稳定 `memoryKey`（如 `pref:coding-style`、`project:tagloom:build`），后续变化直接传相同 `memoryKey` 原位更新（保留完整加密 Change 历史）。
 2. **查看重复提示**：新建记忆后如 `possibleDuplicates` 返回高度相似旧条，确认重复时可合并到旧条或标记新条 `supersedesMemoryId: "<旧noteId>"`。

@@ -118,6 +118,16 @@ class DesktopWorkspaceGateway(
     /** 只向共享 UI 暴露受控的内置 Agent 会话与推理网关。 */
     override val agentHarness: com.oruke.tagloom.platform.WorkspaceAgentHarnessGateway get() = agentHarnessService
 
+    /** 加密 Blob 附件读写与受控内存缓存服务。 */
+    private val attachmentService = DesktopAttachmentService(
+        manager = manager,
+        documents = documents,
+        onWorkspaceChanged = { externalChangeNotifications.tryEmit(Unit) },
+    )
+
+    /** 向共享 UI 暴露工作区加密附件能力。 */
+    override val attachments: com.oruke.tagloom.platform.WorkspaceAttachmentGateway get() = attachmentService
+
     /**
      * 返回当前活动的本地工作区会话，供共享能力代理复用同一条索引连接。
      *

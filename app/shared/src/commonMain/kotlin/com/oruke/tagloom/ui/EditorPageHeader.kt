@@ -1,32 +1,35 @@
 package com.oruke.tagloom.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -35,16 +38,10 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.oruke.tagloom.editor.search.NoteSearchField
-import com.oruke.tagloom.editor.search.NoteSearchTarget
-import com.oruke.tagloom.ui.search.LocalNoteSearch
-import com.oruke.tagloom.ui.search.NoteSearchEntry
-import com.oruke.tagloom.ui.search.NoteSearchTextViewport
-import com.oruke.tagloom.ui.search.rememberNoteSearchDecoration
 import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
@@ -53,47 +50,47 @@ import com.oruke.tagloom.editor.EditorCursorTarget
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.TagloomEditorState
-import com.oruke.tagloom.platform.DocumentExportFormat
+import com.oruke.tagloom.editor.search.NoteSearchField
+import com.oruke.tagloom.editor.search.NoteSearchTarget
+import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
+import com.oruke.tagloom.ui.search.NoteSearchTextViewport
+import com.oruke.tagloom.ui.search.rememberNoteSearchDecoration
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import tagloom.app.shared.generated.resources.*
+import tagloom.app.shared.generated.resources.Res
+import tagloom.app.shared.generated.resources.agent_organize_applied_toast
+import tagloom.app.shared.generated.resources.agent_organize_banner_apply_meta
+import tagloom.app.shared.generated.resources.agent_organize_banner_dismiss
+import tagloom.app.shared.generated.resources.agent_organize_banner_review
+import tagloom.app.shared.generated.resources.editor_sidebar_untitled_note
+import tagloom.app.shared.generated.resources.ic_ai_organize
 
 /**
- * 渲染页面级路径、标题、标题下方元数据和导出入口。
+ * 渲染滚动文档流顶部的笔记标题、保存后整理轻横幅以及类型/标签/属性元数据面板。
+ *
+ * 全局操作栏已独立提升至始终置顶的 [EditorStickyTopBar]，本组件仅承载文档本体头部内容。
  *
  * @param state 编辑器状态。
  * @param document 当前文档。
- * @param saving 当前是否正在保存。
  * @param firstBlock 第一个可编辑 Block。
  * @param onCursorRequest 正文焦点请求。
- * @param onExport 文档导出请求。
  * @param onSaveRequest 立即保存请求。
- * @param onWorkspaceMenuRequest 可选工作区安全与维护菜单入口。
  * @param onSaveTagDefinition 持久化工作区标签定义。
  * @param onSavePropertyDefinition 持久化工作区属性定义。
  * @param onCreatePropertyOption 持久化并选择一个自由属性选项。
- * @param searchMenu 工作区搜索浮层。
- * @param workspaceMenu 笔记操作浮层。
- * @param searchEntryModifier 搜索图标用于定位查找浮层的修饰符。
  */
 @Composable
 internal fun PageHeader(
     state: TagloomEditorState,
     document: EditorDocument,
-    saving: Boolean,
     firstBlock: Block?,
     onCursorRequest: (EditorCursorTarget) -> Unit,
-    onExport: (DocumentExportFormat) -> Unit,
     onSaveRequest: () -> Unit,
-    onWorkspaceMenuRequest: (() -> Unit)?,
     onSaveTagDefinition: (TagDefinition, Boolean) -> Unit,
     onSavePropertyDefinition: (PropertyDefinition, PropertyDefinitionDestination) -> Unit,
     onCreatePropertyOption: (PropertyId, String) -> Unit,
-    searchMenu: (@Composable () -> Unit)? = null,
-    workspaceMenu: (@Composable () -> Unit)? = null,
-    searchEntryModifier: Modifier = Modifier,
 ) {
-    var exportMenuOpen by remember(document.id) { mutableStateOf(false) }
     val find = rememberNoteSearchDecoration(NoteSearchTarget(NoteSearchField.TITLE))
     val titleFocus = remember(document.id) { FocusRequester() }
     LaunchedEffect(document.id, state.newNoteTitleFocusId) {
@@ -102,109 +99,24 @@ internal fun PageHeader(
             state.newNoteTitleFocusId = null
         }
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 32.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                stringResource(Res.string.editor_page_breadcrumb_note),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text("/", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
-            Text(
-                when {
-                    saving -> stringResource(Res.string.editor_page_saving)
-                    document.dirty -> stringResource(Res.string.editor_page_unsaved)
-                    else -> stringResource(Res.string.editor_page_saved)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (document.dirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            NoteAiAccessPolicyControl(
-                state = state,
-                document = document,
-                onSaveRequest = onSaveRequest,
-            )
-            LocalWorkspaceAgentHarness.current?.takeIf { it.available }?.let { agentController ->
-                Surface(
-                    color = if (agentController.companionVisible) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    IconButton(
-                        onClick = agentController::toggleCompanionPane,
-                        modifier = Modifier.size(30.dp).testTag("editor-companion-toggle"),
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.ic_sparkle),
-                            contentDescription = stringResource(Res.string.agent_toggle_companion),
-                            modifier = Modifier.size(16.dp),
-                            tint = if (agentController.companionVisible) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            Box {
-                PageTextAction(stringResource(Res.string.editor_page_export)) { exportMenuOpen = true }
-                TagloomDropdownMenu(
-                    expanded = exportMenuOpen,
-                    onDismissRequest = { exportMenuOpen = false },
-                ) {
-                    ExportMenuItem(
-                        stringResource(Res.string.editor_export_markdown_name),
-                        stringResource(Res.string.editor_export_markdown_description),
-                        DocumentExportFormat.MARKDOWN,
-                    ) {
-                        exportMenuOpen = false
-                        onExport(it)
-                    }
-                    ExportMenuItem(
-                        stringResource(Res.string.editor_export_html_name),
-                        stringResource(Res.string.editor_export_html_description),
-                        DocumentExportFormat.HTML,
-                    ) {
-                        exportMenuOpen = false
-                        onExport(it)
-                    }
-                    ExportMenuItem(
-                        stringResource(Res.string.editor_export_pdf_name),
-                        stringResource(Res.string.editor_export_pdf_description),
-                        DocumentExportFormat.PDF,
-                    ) {
-                        exportMenuOpen = false
-                        onExport(it)
-                    }
-                    ExportMenuItem(
-                        stringResource(Res.string.editor_export_word_name),
-                        stringResource(Res.string.editor_export_word_description),
-                        DocumentExportFormat.WORD,
-                    ) {
-                        exportMenuOpen = false
-                        onExport(it)
-                    }
-                }
-            }
-            Box {
-                LocalNoteSearch.current?.let { search ->
-                    NoteSearchEntry(active = search.isOpen, onClick = search::open, modifier = searchEntryModifier)
-                }
-                searchMenu?.invoke()
-            }
-            if (onWorkspaceMenuRequest != null || workspaceMenu != null) {
-                Box {
-                    if (onWorkspaceMenuRequest != null) {
-                        PageIconAction("⋯", stringResource(Res.string.editor_page_more_actions), onWorkspaceMenuRequest)
-                    }
-                    workspaceMenu?.invoke()
-                }
+    Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+        LocalWorkspaceAgentHarness.current?.let { agentController ->
+            val banner = agentController.saveOrganizeBanner
+            if (banner != null && banner.proposal.noteId == document.id) {
+                val bannerScope = rememberCoroutineScope()
+                val appliedToast = stringResource(Res.string.agent_organize_applied_toast)
+                EditorSaveOrganizeSuggestionBanner(
+                    outcome = banner,
+                    busy = agentController.proposalBusy,
+                    onApplyMetadata = {
+                        bannerScope.launch { agentController.applySaveOrganizeBannerMetadata(appliedToast) }
+                    },
+                    onReviewDiff = agentController::openSaveOrganizeBannerDiff,
+                    onDismiss = agentController::dismissSaveOrganizeBanner,
+                )
+                Spacer(Modifier.height(14.dp))
             }
         }
-        Spacer(Modifier.height(24.dp))
         NoteSearchTextViewport(Modifier.fillMaxWidth()) { fieldModifier ->
             BasicTextField(
                 value = document.note.title,
@@ -262,65 +174,95 @@ internal fun PageHeader(
 }
 
 /**
- * 渲染页头右侧不抢占标题注意力的图标动作。
+ * 渲染手动保存笔记后由 AI 后台静默分析产出的非阻塞元数据整理轻横幅。
  *
- * @param glyph 稳定单字符图标。
- * @param description 本地化的无障碍操作名称。
- * @param onClick 点击动作。
+ * @param outcome 整理建议摘要与待审阅提案。
+ * @param busy 当前是否正在提交整理变更。
+ * @param onApplyMetadata 一键应用元数据建议回调。
+ * @param onReviewDiff 展开原位 IDEA Diff 逐项审阅回调。
+ * @param onDismiss 忽略并关闭该轻横幅回调。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PageIconAction(
-    glyph: String,
-    description: String,
-    onClick: () -> Unit,
+private fun EditorSaveOrganizeSuggestionBanner(
+    outcome: WorkspaceNoteOrganizeOutcome,
+    busy: Boolean,
+    onApplyMetadata: () -> Unit,
+    onReviewDiff: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    Text(
-        text = glyph,
-        modifier = Modifier.clickable(onClick = onClick)
-            .semantics { contentDescription = description }
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-/**
- * 渲染导出菜单中的格式名称和一句话用途。
- *
- * @param label 格式名称。
- * @param description 格式用途说明。
- * @param format 平台导出格式。
- * @param onClick 用户选择动作。
- */
-@Composable
-private fun ExportMenuItem(
-    label: String,
-    description: String,
-    format: DocumentExportFormat,
-    onClick: (DocumentExportFormat) -> Unit,
-) {
-    TagloomMenuItem(
-        text = label,
-        description = description,
-        onClick = { onClick(format) },
-    )
-}
-
-/**
- * 渲染页面头部的低强调文字操作。
- *
- * @param label 操作文案。
- * @param onClick 点击动作。
- */
-@Composable
-private fun PageTextAction(
-    label: String,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = label,
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("editor-save-organize-banner"),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_ai_organize),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = outcome.summary,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(
+                    onClick = onApplyMetadata,
+                    enabled = !busy,
+                    modifier = Modifier.height(28.dp).testTag("editor-save-organize-apply"),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.agent_organize_banner_apply_meta),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onReviewDiff,
+                    enabled = !busy,
+                    modifier = Modifier.height(28.dp).testTag("editor-save-organize-review"),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.agent_organize_banner_review),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !busy,
+                    modifier = Modifier.height(28.dp).testTag("editor-save-organize-dismiss"),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.agent_organize_banner_dismiss),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }

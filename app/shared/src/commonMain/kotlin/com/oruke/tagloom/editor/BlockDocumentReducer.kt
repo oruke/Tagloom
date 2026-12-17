@@ -180,6 +180,46 @@ internal object BlockDocumentReducer {
         if (type == EditorBlockType.TABS) {
             return createTabs(blocks, target, idFactory, names)
         }
+        if (type == EditorBlockType.CALLOUT) {
+            return createCallout(blocks, target, idFactory)
+        }
+        if (type == EditorBlockType.COLUMNS) {
+            return createColumns(blocks, target, idFactory)
+        }
+        if (type == EditorBlockType.DIAGRAM) {
+            val existingText = editableText(target).orEmpty().trim()
+            val source = existingText.ifEmpty { "flowchart LR\n  A[开始] --> B[处理] --> C[结束]" }
+            val converted = target.copy(
+                type = BlockTypes.DIAGRAM,
+                content = com.oruke.tagloom.core.model.DiagramBlockContent(
+                    engine = com.oruke.tagloom.core.model.DiagramEngines.MERMAID,
+                    source = source,
+                ),
+            )
+            return BlockDocumentEdit(replace(blocks, converted), EditorCursorTarget(converted.id, 0))
+        }
+        if (type == EditorBlockType.MATH) {
+            val existingText = editableText(target).orEmpty().trim()
+            val converted = target.copy(
+                type = BlockTypes.MATH,
+                content = com.oruke.tagloom.core.model.MathBlockContent(
+                    expression = existingText.ifEmpty { "E = mc^2" },
+                ),
+            )
+            return BlockDocumentEdit(replace(blocks, converted), EditorCursorTarget(converted.id, 0))
+        }
+        if (type == EditorBlockType.CODE_DIFF) {
+            val existingText = editableText(target).orEmpty()
+            val converted = target.copy(
+                type = BlockTypes.CODE_DIFF,
+                content = com.oruke.tagloom.core.model.CodeDiffBlockContent(
+                    language = null,
+                    before = existingText,
+                    after = existingText,
+                ),
+            )
+            return BlockDocumentEdit(replace(blocks, converted), EditorCursorTarget(converted.id, 0))
+        }
         val converted = convert(target, type)
         val replaced = replace(blocks, converted)
         if (type != EditorBlockType.DIVIDER) {
@@ -280,6 +320,120 @@ internal object BlockDocumentReducer {
         return BlockDocumentEdit(
             blocks = blocks.filterNot { block -> block.id == target.id } +
                 listOf(tabs, firstTab, firstContent, secondTab, secondContent),
+            cursor = EditorCursorTarget(firstContent.id, editableText(firstContent).orEmpty().length),
+        )
+    }
+
+    /**
+     * 将当前 Block 包装进新的 Callout 提示卡片容器（保留原 Block ID 与正文作为首个子块）。
+     *
+     * 若当前 Block 已位于 Callout 内部，按 `NoteValidator` 禁止嵌套 Callout 规则返回 `null`。
+     *
+     * @param blocks 当前全部 Block。
+     * @param target 被包装的当前 Block。
+     * @param idFactory 稳定 ID 工厂。
+     * @return 结构化 Callout 编辑结果；禁止嵌套时返回 `null`。
+     */
+    private fun createCallout(
+        blocks: List<Block>,
+        target: Block,
+        idFactory: (String) -> String,
+    ): BlockDocumentEdit? {
+        val byId = blocks.associateBy(Block::id)
+        var ancestorId = target.parentId
+        while (ancestorId != null) {
+            val ancestor = byId[ancestorId] ?: break
+            if (!ancestor.deleted && ancestor.type == BlockTypes.CALLOUT) {
+                return null
+            }
+            ancestorId = ancestor.parentId
+        }
+        val calloutId = BlockId(idFactory("block"))
+        val callout = Block(
+            id = calloutId,
+            type = BlockTypes.CALLOUT,
+            parentId = target.parentId,
+            orderKey = target.orderKey,
+            content = com.oruke.tagloom.core.model.CalloutBlockContent(
+                tone = com.oruke.tagloom.core.model.CalloutTones.TIP,
+                title = RichText(),
+            ),
+        )
+        val firstChild = target.copy(
+            parentId = calloutId,
+            orderKey = EditorBlockFactory.orderKey(0),
+        )
+        return BlockDocumentEdit(
+            blocks = blocks.filterNot { block -> block.id == target.id } + listOf(callout, firstChild),
+            cursor = EditorCursorTarget(firstChild.id, editableText(firstChild).orEmpty().length),
+        )
+    }
+
+    /**
+     * 将当前 Block 包装进新的双栏 `columns` 容器首栏，并创建第二个空分栏。
+     *
+     * 若当前 Block 已位于多栏或 Callout 内部，按 `NoteValidator` 禁止嵌套规则返回 `null`。
+     *
+     * @param blocks 当前全部 Block。
+     * @param target 被包装的当前 Block。
+     * @param idFactory 稳定 ID 工厂。
+     * @return 结构化多栏编辑结果；禁止嵌套时返回 `null`。
+     */
+    private fun createColumns(
+        blocks: List<Block>,
+        target: Block,
+        idFactory: (String) -> String,
+    ): BlockDocumentEdit? {
+        val byId = blocks.associateBy(Block::id)
+        var ancestorId = target.parentId
+        while (ancestorId != null) {
+            val ancestor = byId[ancestorId] ?: break
+            if (!ancestor.deleted && (
+                    ancestor.type == BlockTypes.COLUMNS ||
+                        ancestor.type == BlockTypes.COLUMN ||
+                        ancestor.type == BlockTypes.CALLOUT
+                    )
+            ) {
+                return null
+            }
+            ancestorId = ancestor.parentId
+        }
+        val columnsId = BlockId(idFactory("block"))
+        val firstColId = BlockId(idFactory("block"))
+        val secondColId = BlockId(idFactory("block"))
+        val secondParagraphId = BlockId(idFactory("block"))
+        val columns = Block(
+            id = columnsId,
+            type = BlockTypes.COLUMNS,
+            parentId = target.parentId,
+            orderKey = target.orderKey,
+            content = com.oruke.tagloom.core.model.ColumnsBlockContent,
+        )
+        val firstCol = Block(
+            id = firstColId,
+            type = BlockTypes.COLUMN,
+            parentId = columnsId,
+            orderKey = EditorBlockFactory.orderKey(0),
+            content = com.oruke.tagloom.core.model.ColumnBlockContent(),
+        )
+        val secondCol = Block(
+            id = secondColId,
+            type = BlockTypes.COLUMN,
+            parentId = columnsId,
+            orderKey = EditorBlockFactory.orderKey(1),
+            content = com.oruke.tagloom.core.model.ColumnBlockContent(),
+        )
+        val firstContent = target.copy(parentId = firstColId, orderKey = EditorBlockFactory.orderKey(0))
+        val secondContent = Block(
+            id = secondParagraphId,
+            type = BlockTypes.PARAGRAPH,
+            parentId = secondColId,
+            orderKey = EditorBlockFactory.orderKey(0),
+            content = RichTextBlockContent(RichText()),
+        )
+        return BlockDocumentEdit(
+            blocks = blocks.filterNot { block -> block.id == target.id } +
+                listOf(columns, firstCol, firstContent, secondCol, secondContent),
             cursor = EditorCursorTarget(firstContent.id, editableText(firstContent).orEmpty().length),
         )
     }
@@ -396,6 +550,14 @@ internal object BlockDocumentReducer {
             EditorBlockType.BASE_TABLE,
             EditorBlockType.DATABASE,
             EditorBlockType.TABS,
+            EditorBlockType.CALLOUT,
+            EditorBlockType.COLUMNS,
+            EditorBlockType.DIAGRAM,
+            EditorBlockType.MATH,
+            EditorBlockType.CODE_DIFF,
+            EditorBlockType.IMAGE,
+            EditorBlockType.FILE,
+            EditorBlockType.NOTE_EMBED,
             -> error("结构化 Block 必须走专用创建流程")
         }
         return block.copy(type = type.protocolType, content = content)

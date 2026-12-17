@@ -293,16 +293,21 @@ fun TagloomEditorState.visibleEditorBlocks(note: Note): List<Block> {
      * @param block 当前 Block。
      */
     fun visit(block: Block) {
-        if (block.type == BlockTypes.TAB) {
+        if (block.type == BlockTypes.TAB || block.type == BlockTypes.COLUMN) {
             return
         }
         result += block
-        if (block.type == BlockTypes.TABS) {
-            activeTabId(block.id)?.let { tabId ->
+        when (block.type) {
+            BlockTypes.TABS -> activeTabId(block.id)?.let { tabId ->
                 children[tabId].orEmpty().sortedWith(BLOCK_ORDER).forEach(::visit)
             }
-        } else {
-            children[block.id].orEmpty().sortedWith(BLOCK_ORDER).forEach(::visit)
+            BlockTypes.COLUMNS -> children[block.id].orEmpty()
+                .filter { it.type == BlockTypes.COLUMN }
+                .sortedWith(BLOCK_ORDER)
+                .forEach { col ->
+                    children[col.id].orEmpty().sortedWith(BLOCK_ORDER).forEach(::visit)
+                }
+            else -> children[block.id].orEmpty().sortedWith(BLOCK_ORDER).forEach(::visit)
         }
     }
 
@@ -311,7 +316,7 @@ fun TagloomEditorState.visibleEditorBlocks(note: Note): List<Block> {
 }
 
 /**
- * 返回去除 Tabs/Tab 结构层后的正文展示深度。
+ * 返回去除 Tabs/Tab、Columns/Column 与 Callout 结构层后的正文展示深度。
  *
  * @param block 当前可见 Block。
  * @param note 当前 Note。
@@ -326,8 +331,10 @@ fun TagloomEditorState.visibleBlockDepth(
     var parentId = block.parentId
     while (parentId != null) {
         val parent = byId[parentId] ?: break
-        if (parent.type == BlockTypes.TAB) {
+        if (parent.type == BlockTypes.TAB || parent.type == BlockTypes.COLUMN) {
             depth = (depth - 2).coerceAtLeast(0)
+        } else if (parent.type == BlockTypes.CALLOUT) {
+            depth = (depth - 1).coerceAtLeast(0)
         }
         parentId = parent.parentId
     }

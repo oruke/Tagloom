@@ -5,6 +5,7 @@ import com.oruke.tagloom.core.ai.AiChatMessage
 import com.oruke.tagloom.core.ai.AiChatRole
 import com.oruke.tagloom.core.ai.AiConnectionPresets
 import com.oruke.tagloom.core.ai.AiConnectionTestResult
+import com.oruke.tagloom.core.ai.AiErrorClassifier
 import com.oruke.tagloom.core.ai.AiErrorKind
 import com.oruke.tagloom.core.ai.AiProtocolKind
 import com.oruke.tagloom.core.ai.AiProviderConnection
@@ -20,7 +21,6 @@ import com.oruke.tagloom.core.ai.AiToolProbeResult
 import com.oruke.tagloom.core.ai.WorkspaceConfigValidator
 import com.oruke.tagloom.core.protocol.CanonicalJson
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
@@ -39,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
@@ -59,9 +60,11 @@ import kotlin.time.TimeSource
  * 不自动跟随重定向，不在异常中附带密钥、请求头、URL 或响应体，并支持在工作区锁定时一键中止在途流。
  *
  * @param httpClient 已配置关闭重定向与 `HttpTimeout` 插件的 Ktor 客户端。
+ * @param retryPolicy 首字到达前遇到瞬时过载、限流或网络断连时的短退避重试策略。
  */
 class KtorAiStreamPort(
     private val httpClient: HttpClient,
+    private val retryPolicy: AiStreamRetryPolicy = AiStreamRetryPolicy.DEFAULT,
 ) : AiStreamPort {
     /** 追踪当前所有活动请求 Job，供工作区锁定时立即取消。 */
     private val activeRequestJobs = mutableSetOf<Job>()
@@ -88,56 +91,84 @@ class KtorAiStreamPort(
         }
 
         withTrackedJob {
-            try {
-                httpClient.preparePost(endpoint) {
-                    applyConnectionConfig(request.connection, request.resolvedApiKey, streaming = true)
-                    header(HttpHeaders.Accept, "text/event-stream")
-                    contentType(ContentType.Application.Json)
-                    setBody(bodyJson)
-                }.execute { response ->
-                    ensureSuccessStatus(response)
-                    when (request.connection.protocol) {
-                        AiProtocolKind.OPENAI_CHAT_COMPLETIONS -> {
-                            val accumulator = OpenAiChatStreamAccumulator()
-                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
-                                accumulator.onDataFrame(frame.data).forEach { event -> emit(event) }
-                            }
-                            accumulator.finish().forEach { event -> emit(event) }
-                        }
+            var retryAttempt = 0
+            while (true) {
+                var receivedAnyUpstreamEvent = false
+                suspend fun emitUpstream(event: AiStreamEvent) {
+                    receivedAnyUpstreamEvent = true
+                    emit(event)
+                }
 
-                        AiProtocolKind.OPENAI_RESPONSES -> {
-                            val accumulator = OpenAiResponsesStreamAccumulator()
-                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
-                                accumulator.onFrame(frame).forEach { event -> emit(event) }
+                try {
+                    val sseReadTimeoutMillis = request.connection.timeoutSeconds.coerceIn(5, 600) * 1_000L
+                    httpClient.preparePost(endpoint) {
+                        applyConnectionConfig(request.connection, request.resolvedApiKey, streaming = true)
+                        header(HttpHeaders.Accept, "text/event-stream")
+                        contentType(ContentType.Application.Json)
+                        setBody(bodyJson)
+                    }.execute { response ->
+                        ensureSuccessStatus(response)
+                        when (request.connection.protocol) {
+                            AiProtocolKind.OPENAI_CHAT_COMPLETIONS -> {
+                                val accumulator = OpenAiChatStreamAccumulator()
+                                SseLineReader.readFrames(response.bodyAsChannel(), readTimeoutMillis = sseReadTimeoutMillis) { frame ->
+                                    accumulator.onDataFrame(frame.data).forEach { event -> emitUpstream(event) }
+                                }
+                                accumulator.finish().forEach { event -> emitUpstream(event) }
                             }
-                            accumulator.finishIfNeeded().forEach { event -> emit(event) }
-                        }
 
-                        AiProtocolKind.GEMINI_NATIVE -> {
-                            val accumulator = GeminiNativeStreamAccumulator()
-                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
-                                accumulator.onDataFrame(frame.data).forEach { event -> emit(event) }
+                            AiProtocolKind.OPENAI_RESPONSES -> {
+                                val accumulator = OpenAiResponsesStreamAccumulator()
+                                SseLineReader.readFrames(response.bodyAsChannel(), readTimeoutMillis = sseReadTimeoutMillis) { frame ->
+                                    accumulator.onFrame(frame).forEach { event -> emitUpstream(event) }
+                                }
+                                accumulator.finishIfNeeded().forEach { event -> emitUpstream(event) }
                             }
-                            accumulator.finish().forEach { event -> emit(event) }
-                        }
 
-                        AiProtocolKind.ANTHROPIC_MESSAGES -> {
-                            val accumulator = AnthropicMessagesStreamAccumulator()
-                            SseLineReader.readFrames(response.bodyAsChannel()) { frame ->
-                                accumulator.onFrame(frame).forEach { event -> emit(event) }
+                            AiProtocolKind.GEMINI_NATIVE -> {
+                                val accumulator = GeminiNativeStreamAccumulator()
+                                SseLineReader.readFrames(response.bodyAsChannel(), readTimeoutMillis = sseReadTimeoutMillis) { frame ->
+                                    accumulator.onDataFrame(frame.data).forEach { event -> emitUpstream(event) }
+                                }
+                                accumulator.finish().forEach { event -> emitUpstream(event) }
                             }
-                            accumulator.finishIfNeeded().forEach { event -> emit(event) }
+
+                            AiProtocolKind.ANTHROPIC_MESSAGES -> {
+                                val accumulator = AnthropicMessagesStreamAccumulator()
+                                SseLineReader.readFrames(response.bodyAsChannel(), readTimeoutMillis = sseReadTimeoutMillis) { frame ->
+                                    accumulator.onFrame(frame).forEach { event -> emitUpstream(event) }
+                                }
+                                accumulator.finishIfNeeded().forEach { event -> emitUpstream(event) }
+                            }
                         }
                     }
+                    break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    val classified = AiStreamErrorClassifier.classifyTransportFailure(
+                        error = error,
+                        receivedFirstEvent = receivedAnyUpstreamEvent,
+                    )
+                    // 仅在尚未向下游产出任何正文/思考/工具事件前允许短退避重试，避免重复触发工具调用或拼接断片。
+                    val canRetry = !receivedAnyUpstreamEvent &&
+                        retryAttempt < retryPolicy.maxRetries &&
+                        AiErrorClassifier.isPreFirstByteRetryable(classified)
+                    if (!canRetry) {
+                        throw classified
+                    }
+                    retryAttempt += 1
+                    val delayMillis = retryPolicy.resolveDelayMillis(retryAttempt, classified.retryAfterMillis)
+                    emit(
+                        AiStreamEvent.Retrying(
+                            attempt = retryAttempt,
+                            maxAttempts = retryPolicy.maxRetries,
+                            delayMillis = delayMillis,
+                            reasonCode = classified.diagnosticCode,
+                        ),
+                    )
+                    delay(delayMillis)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (providerError: AiProviderException) {
-                throw providerError
-            } catch (timeout: HttpRequestTimeoutException) {
-                throw AiProviderException(AiErrorKind.TIMEOUT, diagnosticCode = "request_timeout")
-            } catch (_: Throwable) {
-                throw AiProviderException(AiErrorKind.NETWORK, diagnosticCode = "network_transport_failed")
             }
         }
     }
@@ -204,12 +235,8 @@ class KtorAiStreamPort(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (providerError: AiProviderException) {
-            throw providerError
-        } catch (_: HttpRequestTimeoutException) {
-            throw AiProviderException(AiErrorKind.TIMEOUT, diagnosticCode = "models_timeout")
-        } catch (_: Throwable) {
-            throw AiProviderException(AiErrorKind.NETWORK, diagnosticCode = "models_network_failed")
+        } catch (error: Throwable) {
+            throw AiStreamErrorClassifier.classifyTransportFailure(error, receivedFirstEvent = false)
         }
 
         when (connection.protocol) {
@@ -363,7 +390,8 @@ class KtorAiStreamPort(
         val socketMillis = connection.timeoutSeconds.coerceIn(5, 600) * 1_000L
         timeout {
             connectTimeoutMillis = socketMillis.coerceAtMost(20_000L)
-            socketTimeoutMillis = socketMillis
+            // 流式 SSE 由 SseLineReader 施加精确的 socketMillis 协程读超时；底层套接字超时多留 5s 缓冲，避免 CIO 分块通道抢先无因关闭。
+            socketTimeoutMillis = if (streaming) socketMillis + 5_000L else socketMillis
             requestTimeoutMillis = if (streaming) socketMillis * 6L else socketMillis
         }
         if (connection.protocol == AiProtocolKind.ANTHROPIC_MESSAGES) {
@@ -389,11 +417,11 @@ class KtorAiStreamPort(
     }
 
     /**
-     * 将非 2xx HTTP 状态码确定性映射为脱敏 [AiProviderException]，绝不回显远端错误正文。
+     * 将非 2xx HTTP 状态码确定性映射为脱敏 [AiProviderException]，仅提取结构化安全错误码标签，绝不回显原始错误正文或密钥。
      *
      * @param response HTTP 响应头状态。
      */
-    private fun ensureSuccessStatus(response: HttpResponse) {
+    private suspend fun ensureSuccessStatus(response: HttpResponse) {
         val status = response.status.value
         if (status in 200..299) return
         val kind = when (status) {
@@ -406,7 +434,39 @@ class KtorAiStreamPort(
             in 500..599 -> AiErrorKind.SERVER_ERROR
             else -> AiErrorKind.PROTOCOL
         }
-        throw AiProviderException(kind = kind, statusCode = status, diagnosticCode = "http_$status")
+        val safeTag = extractSafeUpstreamErrorTag(response)
+        val diagCode = if (safeTag != null) "http_${status}_$safeTag" else "http_$status"
+        val retryAfterMillis = AiStreamErrorClassifier.parseRetryAfterMillis(response.headers[HttpHeaders.RetryAfter])
+        throw AiProviderException(
+            kind = kind,
+            statusCode = status,
+            diagnosticCode = diagCode,
+            retryAfterMillis = retryAfterMillis,
+        )
+    }
+
+    /**
+     * 从非 2xx JSON 错误响应中提取严格符合安全标识符白名单的上游错误枚举标签（如 `INVALID_ARGUMENT`、`model_not_found`），
+     * 严禁读取或回显自由文本 `message` 字段以防泄露用户输入或服务商私密信息。
+     *
+     * @param response 非 2xx HTTP 响应。
+     * @return 清洗后的安全标识符；无法提取或不符合字符集限制时返回 `null`。
+     */
+    private suspend fun extractSafeUpstreamErrorTag(response: HttpResponse): String? {
+        val raw = runCatching { readBoundedUtf8(response, MAX_ERROR_BODY_BYTES) }.getOrNull() ?: return null
+        val root = runCatching { CanonicalJson.format.parseToJsonElement(raw) }.getOrNull() ?: return null
+        val obj = when (root) {
+            is JsonObject -> root
+            is JsonArray -> root.firstOrNull() as? JsonObject
+            else -> null
+        } ?: return null
+        val errObj = (obj["error"] as? JsonObject) ?: obj
+        val candidate = listOf("status", "type", "code")
+            .firstNotNullOfOrNull { key ->
+                (errObj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            ?: return null
+        return candidate.takeIf { SAFE_ERROR_TAG_REGEX.matches(it) }
     }
 
     /**
@@ -455,6 +515,12 @@ class KtorAiStreamPort(
     private companion object {
         /** `/models` 列表响应允许的最大字节数（1 MiB）。 */
         const val MAX_MODELS_RESPONSE_BYTES: Int = 1024 * 1024
+
+        /** 提取脱敏上游错误枚举标签时读取错误响应体的最大字节数（8 KiB）。 */
+        const val MAX_ERROR_BODY_BYTES: Int = 8 * 1024
+
+        /** 允许透传的上游错误标签字符集（仅限简短枚举/错误码标识，绝不包含自由文本）。 */
+        val SAFE_ERROR_TAG_REGEX: Regex = Regex("^[A-Za-z0-9_.-]{1,40}$")
 
         /** 零笔记工具调用实测固定函数名。 */
         const val PROBE_TOOL_NAME: String = "tagloom_capability_ping"

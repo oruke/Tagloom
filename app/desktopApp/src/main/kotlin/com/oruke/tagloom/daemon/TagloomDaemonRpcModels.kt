@@ -3,7 +3,9 @@ package com.oruke.tagloom.daemon
 import com.oruke.tagloom.core.ai.AgentCitationStatus
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
+import com.oruke.tagloom.core.ai.AgentMutationProposal
 import com.oruke.tagloom.core.ai.AgentSourceEntry
+import com.oruke.tagloom.core.ai.AgentWriteMode
 import com.oruke.tagloom.core.ai.AiAgentPreferences
 import com.oruke.tagloom.core.ai.AiModelConfig
 import com.oruke.tagloom.core.ai.AiRemoteModelInfo
@@ -283,11 +285,15 @@ internal data class DaemonCreateThreadRequest(
     /** 初始思考档位。 */
     val thinkingEffort: AiThinkingEffort = AiThinkingEffort.OFF,
     /** 初始检索范围。 */
-    val retrievalScope: AiRetrievalScope = AiRetrievalScope.CITED_ONLY,
+    val retrievalScope: AiRetrievalScope = AiRetrievalScope.ALL_NOTES,
     /** 初始挂载 `@` 引用。 */
     val initialContextRefs: List<AgentContextRef> = emptyList(),
     /** 初始标题。 */
     val initialTitle: String = "新对话",
+    /** 初始普通笔记写工具模式。 */
+    val writeMode: AgentWriteMode = AgentWriteMode.REVIEW,
+    /** 伴随栏专属归属笔记 ID；通用全屏、记忆中心或全部笔记页会话为 `null`。 */
+    val boundNoteId: ObjectId? = null,
 )
 
 /** 承载更新内置 Agent 会话元数据的请求。 */
@@ -309,6 +315,8 @@ internal data class DaemonUpdateThreadStateRequest(
     val retrievalScope: AiRetrievalScope? = null,
     /** 可选活跃引用列表。 */
     val activeContextRefs: List<AgentContextRef>? = null,
+    /** 可选普通笔记写工具执行模式。 */
+    val writeMode: AgentWriteMode? = null,
 )
 
 /** 承载执行单轮内置 Agent 问答与流式 SSE 推送的请求。 */
@@ -325,9 +333,31 @@ internal data class DaemonRunAgentTurnRequest(
     /** 本轮思考档位。 */
     val thinkingEffort: AiThinkingEffort = AiThinkingEffort.OFF,
     /** 本轮检索范围。 */
-    val retrievalScope: AiRetrievalScope = AiRetrievalScope.CITED_ONLY,
+    val retrievalScope: AiRetrievalScope = AiRetrievalScope.ALL_NOTES,
     /** 本轮是否启用联网搜索。 */
     val webSearchEnabled: Boolean = false,
+    /** 当前编辑器打开的笔记轻量定位提示 ID。 */
+    val activeNoteId: ObjectId? = null,
+    /** 本轮写工具执行模式。 */
+    val writeMode: AgentWriteMode? = null,
+)
+
+/** 承载异步生成会话标题的请求。 */
+@Serializable
+internal data class DaemonGenerateThreadTitleRequest(
+    /** 目标会话 ID。 */
+    val threadId: ObjectId,
+    /** 触发生成前的标题快照，用于并发防覆盖校验。 */
+    val expectedCurrentTitle: String? = null,
+)
+
+/** 承载撤销单条自动直写变更的请求。 */
+@Serializable
+internal data class DaemonUndoAutoAppliedChangeRequest(
+    /** 所属会话 ID。 */
+    val threadId: ObjectId,
+    /** 待撤销的自动直写变更记录 ID。 */
+    val changeId: String,
 )
 
 /** 承载停止当前在途内置 Agent 生成的请求。 */
@@ -371,6 +401,50 @@ internal data class DaemonProposalActionRequest(
     val threadId: ObjectId,
     /** 提案 ID。 */
     val proposalId: String,
+    /** 采纳时是否忽略单项跳过状态应用全部变更项。 */
+    val applyAll: Boolean = false,
+)
+
+/** 承载提案单项立即应用的请求。 */
+@Serializable
+internal data class DaemonProposalApplyItemRequest(
+    /** 所属会话 ID。 */
+    val threadId: ObjectId,
+    /** 提案 ID。 */
+    val proposalId: String,
+    /** 待立即提交的细粒度变更项 ID。 */
+    val itemId: String,
+)
+
+/** 承载将助手回复存为新笔记（带 AI 自动整理）的请求。 */
+@Serializable
+internal data class DaemonSaveAssistantNoteRequest(
+    /** 助手回复 Markdown 原文。 */
+    val markdown: String,
+    /** AI 不可用时的本地兜底标题。 */
+    val fallbackTitle: String,
+)
+
+/** 承载对目标笔记发起 AI 整理分析的请求。 */
+@Serializable
+internal data class DaemonOrganizeNoteRequest(
+    /** 目标笔记稳定 ID。 */
+    val noteId: ObjectId,
+    /** 是否一并输出正文排版优化项。 */
+    val allowStyleOptimization: Boolean = true,
+    /** 是否为保存后后台静默建议。 */
+    val backgroundSilent: Boolean = false,
+)
+
+/** 承载提交编辑页独立整理提案的请求。 */
+@Serializable
+internal data class DaemonApplyStandaloneProposalRequest(
+    /** 独立待审阅提案对象。 */
+    val proposal: AgentMutationProposal,
+    /** 非空时仅立即提交单个变更项。 */
+    val onlyItemId: String? = null,
+    /** 是否一键应用全部变更项。 */
+    val applyAll: Boolean = false,
 )
 
 /** 承载手动上下文压缩的请求。 */

@@ -35,16 +35,21 @@ import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
 import tagloom.app.shared.generated.resources.editor_block_actions_description
 
-/** Block 左侧完整命中区；正文右侧预留相同宽度以保持阅读栏居中。 */
-internal val BLOCK_GUTTER_WIDTH get() = if (PlatformUsesTouchTargets) 52.dp else 36.dp
+/** Block 左侧完整命中区（含六点拖拽手柄与折叠图标槽位）；正文右侧预留相同宽度以保持阅读栏居中。 */
+internal val BLOCK_GUTTER_WIDTH get() = if (PlatformUsesTouchTargets) 84.dp else 62.dp
 
 /**
- * 统一点击菜单与直接拖动的六点手柄，隐藏时仍保留布局和键盘可达性。
+ * 统一点击菜单、直接拖动六点手柄与块折叠按钮的左侧操作槽位，隐藏时仍保留布局和键盘可达性。
+ *
+ * 将六点手柄与折叠图标共同纳入固定宽度的左侧槽位，确保可折叠块与普通正文左边缘严格垂直对齐。
+ *
  * @param blockId 该手柄对应的 Block。
  * @param visible 正文是否悬停、聚焦或已打开菜单。
  * @param firstLineCenter 文字首行相对块顶部的实际中心；非文本块为空。
  * @param onOpenActions 点击或键盘激活时打开 Block 菜单。
  * @param menu 锚定到完整按钮区域的操作菜单。
+ * @param foldControl 可选的折叠/展开图标插槽，接收已按首行中心对齐的定位修饰符。
+ * @param compactWhenNoFold 在分栏或 Callout 等嵌套容器内部、且当前块无可折叠图标时收缩左侧占位宽度。
  */
 @Composable
 internal fun BlockGutter(
@@ -53,6 +58,8 @@ internal fun BlockGutter(
     firstLineCenter: Dp?,
     onOpenActions: () -> Unit,
     menu: @Composable () -> Unit,
+    foldControl: (@Composable (Modifier) -> Unit)? = null,
+    compactWhenNoFold: Boolean = false,
 ) {
     val drag = LocalEditorBlockDrag.current
     val interaction = remember(blockId) { MutableInteractionSource() }
@@ -67,14 +74,20 @@ internal fun BlockGutter(
     val accent = MaterialTheme.colorScheme.primary
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val handleSize = if (PlatformUsesTouchTargets) 48.dp else 32.dp
-    // 整个按钮与首行对齐，命中、焦点、悬停和拖动坐标随图标一起移动，原行占位保持稳定。
+    val foldSize = BLOCK_FOLD_BUTTON_SIZE
+    val gutterWidth = if (compactWhenNoFold && foldControl == null) handleSize + 4.dp else BLOCK_GUTTER_WIDTH
+    val handleOffsetY = firstLineCenter?.let { it - handleSize / 2 } ?: 2.dp
+    val foldOffsetY = firstLineCenter?.let { it - foldSize / 2 } ?: 5.dp
+    // 根级块槽位宽度固定，六点手柄与折叠按钮分别与首行中心线垂直对齐，避免可折叠行正文发生缩进错位。
     Box(
-        Modifier.width(BLOCK_GUTTER_WIDTH)
-            .offset(y = firstLineCenter?.let { it - handleSize / 2 } ?: 0.dp),
+        Modifier.width(gutterWidth),
         contentAlignment = Alignment.TopStart,
     ) {
         Box(
-            Modifier.size(handleSize)
+            Modifier
+                .align(Alignment.TopStart)
+                .offset(y = handleOffsetY)
+                .size(handleSize)
                 .onGloballyPositioned { top = it.positionInRoot().y }
                 .testTag("block-handle-${blockId.value}")
                 .alpha(opacity).clip(shape)
@@ -116,6 +129,14 @@ internal fun BlockGutter(
                     )
                 }
             }
+        }
+        if (foldControl != null) {
+            foldControl(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 4.dp)
+                    .offset(y = foldOffsetY),
+            )
         }
         menu()
     }

@@ -3,6 +3,7 @@ package com.oruke.tagloom.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.ai.AiModelConfig
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.platform.WorkspaceSavedQuery
+import com.oruke.tagloom.theme.LocalAppearanceSettings
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -50,7 +51,7 @@ import tagloom.app.shared.generated.resources.Res
 import tagloom.app.shared.generated.resources.agent_banner_missing_key
 import tagloom.app.shared.generated.resources.agent_banner_no_model
 import tagloom.app.shared.generated.resources.agent_banner_open_settings
-import tagloom.app.shared.generated.resources.agent_error_turn_failed
+import tagloom.app.shared.generated.resources.agent_error_banner_dismiss
 import tagloom.app.shared.generated.resources.agent_sidebar_toggle_nav
 import tagloom.app.shared.generated.resources.agent_switch_to_companion
 import tagloom.app.shared.generated.resources.agent_thread_archive
@@ -59,6 +60,7 @@ import tagloom.app.shared.generated.resources.agent_thread_incognito_badge
 import tagloom.app.shared.generated.resources.agent_thread_rename_placeholder
 import tagloom.app.shared.generated.resources.agent_thread_restore
 import tagloom.app.shared.generated.resources.ic_archive
+import tagloom.app.shared.generated.resources.ic_close
 import tagloom.app.shared.generated.resources.ic_incognito
 import tagloom.app.shared.generated.resources.ic_menu
 import tagloom.app.shared.generated.resources.ic_sidebar_split
@@ -214,12 +216,25 @@ internal fun AgentWorkspaceScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            val appearance = LocalAppearanceSettings.current
             val activeProposal = controller.activeReviewProposal
             val targetDoc = activeProposal?.let { prop ->
                 editorState.documents.firstOrNull { it.id == prop.noteId }
             }
 
-            Box(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val hubEffectiveWidthDp = (maxWidth.value - 8f)
+                    .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_CENTER_STAGE_DP)
+                val diffWidthDp = WorkspacePaneWidthCalculator.resolveHubDiffWidth(
+                    savedWidthDp = appearance.preferences.hubDiffWidthDp,
+                    hubContentWidthDp = hubEffectiveWidthDp,
+                    isWide = isWideViewport,
+                )
+                val diffDynamicMaxDp = minOf(
+                    WorkspacePaneWidthCalculator.MAX_HUB_DIFF_DP,
+                    (hubEffectiveWidthDp - WorkspacePaneWidthCalculator.MIN_CENTER_STAGE_DP)
+                        .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_HUB_DIFF_DP),
+                )
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         Column(
@@ -233,6 +248,7 @@ internal fun AgentWorkspaceScreen(
                                 readiness = controller.readiness,
                                 turnErrorCode = controller.turnErrorCode,
                                 onOpenSettings = onOpenSettings,
+                                onDismissError = controller::dismissTurnError,
                             )
 
                             val liveForSelected = controller.liveProgress?.takeIf {
@@ -246,14 +262,35 @@ internal fun AgentWorkspaceScreen(
                                 liveProgress = liveForSelected,
                                 citationStatuses = controller.citationStatuses,
                                 onJumpToCitation = { src -> controller.jumpToCitation(src, isCompactViewport) },
+                                onJumpToNote = { noteId -> controller.openNoteFromAutoApplied(noteId, isCompactViewport) },
+                                editorState = editorState,
+                                onLocateContextRef = { ref -> controller.jumpToContextRef(ref, isCompactViewport) },
                                 onAppendToNote = { md -> controller.appendMessageToCurrentNote(md, onSaveEditorChanges) },
                                 onSaveAsNewNote = { md, title -> controller.saveMessageAsNewNote(md, title, onSaveEditorChanges) },
+                                onSaveAsNewNoteAsync = { md, title ->
+                                    controller.saveMessageAsNewNoteWithAi(md, title, onSaveEditorChanges)?.organizedByAi == true
+                                },
+                                turnActionsEnabled = controller.runningThreadId == null && !controller.turnRollbackBusy,
+                                onRetryLastTurn = { controller.retryLastTurn(backgroundScope = scope) },
+                                onWithdrawLastTurn = { controller.withdrawLastTurn() },
                                 proposalSlot = { msgId, streaming, onNotice ->
                                     AgentProposalCardList(
                                         controller = controller,
                                         messageId = msgId,
                                         isStreaming = streaming,
                                         inFullScreenHub = true,
+                                        onNotice = onNotice,
+                                    )
+                                    val autoChanges = if (streaming) {
+                                        liveForSelected?.autoAppliedChanges.orEmpty()
+                                    } else {
+                                        entry?.thread?.autoAppliedChanges?.filter { it.messageId == msgId }.orEmpty()
+                                    }
+                                    AgentAutoAppliedChangeList(
+                                        controller = controller,
+                                        changes = autoChanges,
+                                        isStreaming = streaming,
+                                        onJumpToNote = { noteId -> controller.openNoteFromAutoApplied(noteId, isCompactViewport) },
                                         onNotice = onNotice,
                                     )
                                 },
@@ -266,18 +303,28 @@ internal fun AgentWorkspaceScreen(
                                 savedQueries = savedQueries,
                                 enabledModels = enabledModels,
                                 onOpenSettings = onOpenSettings,
+                                isCompactViewport = isCompactViewport,
                             )
                         }
                     }
 
                     if (activeProposal != null && !isCompactViewport) {
-                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        WorkspaceResizableDivider(
+                            currentWidthDp = diffWidthDp,
+                            minWidthDp = WorkspacePaneWidthCalculator.MIN_HUB_DIFF_DP,
+                            maxWidthDp = diffDynamicMaxDp,
+                            dragDirection = -1f,
+                            testTag = "hub-diff-resize-divider",
+                            onWidthPreview = appearance::previewHubDiffWidth,
+                            onWidthCommit = { width -> scope.launch { appearance.saveHubDiffWidth(width) } },
+                            onResetDefault = { scope.launch { appearance.saveHubDiffWidth(null) } },
+                        )
                         AgentHubRightDiffPane(
                             controller = controller,
                             proposal = activeProposal,
                             targetDocument = targetDoc,
                             isCompactOverlay = false,
-                            modifier = Modifier.width(if (isWideViewport) 460.dp else 400.dp),
+                            modifier = Modifier.width(diffWidthDp.dp),
                         )
                     }
                 }
@@ -304,6 +351,7 @@ internal fun AgentReadinessAndErrorBanner(
     readiness: AgentReadinessStatus,
     turnErrorCode: String?,
     onOpenSettings: () -> Unit,
+    onDismissError: (() -> Unit)? = null,
 ) {
     if (readiness != AgentReadinessStatus.READY) {
         val message = when (readiness) {
@@ -338,17 +386,37 @@ internal fun AgentReadinessAndErrorBanner(
         }
     }
     if (turnErrorCode != null) {
+        val renderedText = formatLocalizedAgentError(turnErrorCode)
         Surface(
             modifier = Modifier.fillMaxWidth().testTag("agent-turn-error-banner"),
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
             shape = MaterialTheme.shapes.small,
         ) {
-            Text(
-                text = stringResource(Res.string.agent_error_turn_failed),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = renderedText,
+                    modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                if (onDismissError != null) {
+                    IconButton(
+                        onClick = onDismissError,
+                        modifier = Modifier.size(26.dp).testTag("agent-turn-error-dismiss"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_close),
+                            contentDescription = stringResource(Res.string.agent_error_banner_dismiss),
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
         }
     }
 }

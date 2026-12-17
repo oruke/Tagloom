@@ -95,6 +95,8 @@ object ExternalToolCatalog {
         tool(AgentToolName.MEMORY_RECALL, "memory-recall", "memory_recall", AgentPermissionScope.SEARCH_NOTES),
         tool(AgentToolName.MEMORY_REMEMBER, "memory-remember", "memory_remember", AgentPermissionScope.WRITE_NOTES),
         tool(AgentToolName.MEMORY_FORGET, "memory-forget", "memory_forget", AgentPermissionScope.WRITE_NOTES),
+        tool(AgentToolName.LIST_SKILLS, "skills", "list_skills", AgentPermissionScope.READ_NOTES),
+        tool(AgentToolName.READ_SKILL, "skill", "read_skill", AgentPermissionScope.READ_NOTES),
     )
 
     /**

@@ -4,9 +4,14 @@ import com.oruke.tagloom.core.model.AttachmentBlockContent
 import com.oruke.tagloom.core.model.BaseTableBlockContent
 import com.oruke.tagloom.core.model.BlobId
 import com.oruke.tagloom.core.model.BlockContent
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
 import com.oruke.tagloom.core.model.InlineRun
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.RichText
 import com.oruke.tagloom.core.model.RichTextBlockContent
 import com.oruke.tagloom.core.model.TodoBlockContent
@@ -61,6 +66,27 @@ internal object BlockContentThreeWayMerge {
 
             base is BaseTableBlockContent && local is BaseTableBlockContent && remote is BaseTableBlockContent ->
                 BaseTableThreeWayMerge.merge(base, local, remote)
+
+            base is CalloutBlockContent && local is CalloutBlockContent && remote is CalloutBlockContent -> {
+                val tone = ThreeWayValueMerge.merge(base.tone, local.tone, remote.tone)
+                mergeRichTextContent(base.title, local.title, remote.title) { title ->
+                    CalloutBlockContent(tone = tone.value, title = title)
+                }.withAdditionalConflict(tone.conflicted)
+            }
+
+            base is DiagramBlockContent && local is DiagramBlockContent && remote is DiagramBlockContent ->
+                mergeDiagram(base, local, remote)
+
+            base is MathBlockContent && local is MathBlockContent && remote is MathBlockContent ->
+                mergeMath(base, local, remote)
+
+            base is ColumnBlockContent && local is ColumnBlockContent && remote is ColumnBlockContent -> {
+                val weight = ThreeWayValueMerge.merge(base.weight, local.weight, remote.weight)
+                BlockContentMerge(ColumnBlockContent(weight.value), conflicted = weight.conflicted)
+            }
+
+            base is CodeDiffBlockContent && local is CodeDiffBlockContent && remote is CodeDiffBlockContent ->
+                mergeCodeDiff(base, local, remote)
 
             else -> BlockContentMerge(simple.value, conflicted = true)
         }
@@ -118,6 +144,103 @@ internal object BlockContentThreeWayMerge {
         return BlockContentMerge(
             value = CodeBlockContent(language.value, text.merged?.plainText ?: local.text),
             conflicted = language.conflicted || text.conflicted,
+        )
+    }
+
+    /**
+     * 分别合并图表引擎、源码文本与可选图注。
+     *
+     * @param base 共同祖先图表块。
+     * @param local 当前设备图表块。
+     * @param remote 远端设备图表块。
+     * @return 图表内容合并结果。
+     */
+    private fun mergeDiagram(
+        base: DiagramBlockContent,
+        local: DiagramBlockContent,
+        remote: DiagramBlockContent,
+    ): BlockContentMerge {
+        val engine = ThreeWayValueMerge.merge(base.engine, local.engine, remote.engine)
+        val source = RichTextThreeWayMerge.merge(
+            base = RichText(listOf(InlineRun(base.source))),
+            local = RichText(listOf(InlineRun(local.source))),
+            remote = RichText(listOf(InlineRun(remote.source))),
+        )
+        val caption = RichTextThreeWayMerge.merge(base.caption, local.caption, remote.caption)
+        return BlockContentMerge(
+            value = DiagramBlockContent(
+                engine = engine.value,
+                source = source.merged?.plainText ?: local.source,
+                caption = caption.merged ?: local.caption,
+            ),
+            conflicted = engine.conflicted || source.conflicted || caption.conflicted,
+        )
+    }
+
+    /**
+     * 分别合并数学公式表达式与可选说明。
+     *
+     * @param base 共同祖先公式块。
+     * @param local 当前设备公式块。
+     * @param remote 远端设备公式块。
+     * @return 公式内容合并结果。
+     */
+    private fun mergeMath(
+        base: MathBlockContent,
+        local: MathBlockContent,
+        remote: MathBlockContent,
+    ): BlockContentMerge {
+        val expression = RichTextThreeWayMerge.merge(
+            base = RichText(listOf(InlineRun(base.expression))),
+            local = RichText(listOf(InlineRun(local.expression))),
+            remote = RichText(listOf(InlineRun(remote.expression))),
+        )
+        val caption = RichTextThreeWayMerge.merge(base.caption, local.caption, remote.caption)
+        return BlockContentMerge(
+            value = MathBlockContent(
+                expression = expression.merged?.plainText ?: local.expression,
+                caption = caption.merged ?: local.caption,
+            ),
+            conflicted = expression.conflicted || caption.conflicted,
+        )
+    }
+
+    /**
+     * 分别合并代码对比块的语言、双侧标签与修改前后文本。
+     *
+     * @param base 共同祖先对比块。
+     * @param local 当前设备对比块。
+     * @param remote 远端设备对比块。
+     * @return 代码对比块合并结果。
+     */
+    private fun mergeCodeDiff(
+        base: CodeDiffBlockContent,
+        local: CodeDiffBlockContent,
+        remote: CodeDiffBlockContent,
+    ): BlockContentMerge {
+        val language = ThreeWayValueMerge.merge(base.language, local.language, remote.language)
+        val beforeLabel = ThreeWayValueMerge.merge(base.beforeLabel, local.beforeLabel, remote.beforeLabel)
+        val afterLabel = ThreeWayValueMerge.merge(base.afterLabel, local.afterLabel, remote.afterLabel)
+        val before = RichTextThreeWayMerge.merge(
+            base = RichText(listOf(InlineRun(base.before))),
+            local = RichText(listOf(InlineRun(local.before))),
+            remote = RichText(listOf(InlineRun(remote.before))),
+        )
+        val after = RichTextThreeWayMerge.merge(
+            base = RichText(listOf(InlineRun(base.after))),
+            local = RichText(listOf(InlineRun(local.after))),
+            remote = RichText(listOf(InlineRun(remote.after))),
+        )
+        return BlockContentMerge(
+            value = CodeDiffBlockContent(
+                language = language.value,
+                before = before.merged?.plainText ?: local.before,
+                after = after.merged?.plainText ?: local.after,
+                beforeLabel = beforeLabel.value,
+                afterLabel = afterLabel.value,
+            ),
+            conflicted = language.conflicted || beforeLabel.conflicted || afterLabel.conflicted ||
+                before.conflicted || after.conflicted,
         )
     }
 

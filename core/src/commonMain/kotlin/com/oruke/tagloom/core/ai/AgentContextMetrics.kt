@@ -159,7 +159,7 @@ object AgentTokenMetricsCalculator {
         thread: AgentThread?,
         model: AiModelConfig?,
         preferences: AiAgentPreferences,
-        retrievalScope: AiRetrievalScope = thread?.retrievalScope ?: AiRetrievalScope.CITED_ONLY,
+        retrievalScope: AiRetrievalScope = thread?.retrievalScope ?: AiRetrievalScope.ALL_NOTES,
         composerDraft: String = "",
         activeContextRefs: List<AgentContextRef> = thread?.activeContextRefs.orEmpty(),
         resolvedRefText: String = "",

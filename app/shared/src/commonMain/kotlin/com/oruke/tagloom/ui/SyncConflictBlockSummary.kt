@@ -55,6 +55,11 @@ private fun syncConflictBlockType(type: String): String = stringResource(when (t
     BlockTypes.NUMBERED_LIST -> Res.string.editor_block_command_numbered_list_label
     BlockTypes.TODO -> Res.string.editor_block_command_todo_label
     BlockTypes.QUOTE -> Res.string.editor_block_command_quote_label
+    BlockTypes.CALLOUT -> Res.string.editor_block_command_callout_label
+    BlockTypes.DIAGRAM -> Res.string.editor_block_command_diagram_label
+    BlockTypes.MATH -> Res.string.editor_block_command_math_label
+    BlockTypes.COLUMNS, BlockTypes.COLUMN -> Res.string.editor_block_command_columns_label
+    BlockTypes.CODE_DIFF -> Res.string.editor_block_command_code_diff_label
     BlockTypes.CODE -> Res.string.editor_block_command_code_label
     BlockTypes.DIVIDER -> Res.string.editor_block_command_divider_label
     BlockTypes.TABS -> Res.string.editor_block_command_tabs_label

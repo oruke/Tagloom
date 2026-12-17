@@ -37,6 +37,9 @@ enum class EditorBlockType(
     /** 引用段落。 */
     QUOTE(BlockTypes.QUOTE),
 
+    /** 提示卡片容器（支持色调、标题与嵌套子块）。 */
+    CALLOUT(BlockTypes.CALLOUT),
+
     /** 多行代码块。 */
     CODE(BlockTypes.CODE),
 
@@ -51,6 +54,27 @@ enum class EditorBlockType(
 
     /** 包含多个页签及其正文的结构容器。 */
     TABS(BlockTypes.TABS),
+
+    /** 原生 Mermaid 图表块。 */
+    DIAGRAM(BlockTypes.DIAGRAM),
+
+    /** 块级 LaTeX 数学公式。 */
+    MATH(BlockTypes.MATH),
+
+    /** 2–4 栏并排布局容器。 */
+    COLUMNS(BlockTypes.COLUMNS),
+
+    /** 静态代码/配置前后对比块。 */
+    CODE_DIFF(BlockTypes.CODE_DIFF),
+
+    /** 加密图片附件块（通过文件选择器创建）。 */
+    IMAGE(BlockTypes.IMAGE),
+
+    /** 加密文件附件块（通过文件选择器创建）。 */
+    FILE(BlockTypes.FILE),
+
+    /** 原位嵌入站内笔记或指定块的引用入口。 */
+    NOTE_EMBED(BlockTypes.NOTE_REFERENCE),
 }
 
 /**

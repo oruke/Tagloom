@@ -6,6 +6,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.editor.*
 import com.oruke.tagloom.platform.EditorClipboard
+import com.oruke.tagloom.platform.WorkspaceAttachmentGateway
 import com.oruke.tagloom.platform.createEditorClipboard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -22,6 +23,10 @@ internal class EditorClipboardActions(
     private val scope: CoroutineScope,
     /** 完成编辑后清理拖选态并恢复原生焦点。 */
     private val onCursor: (EditorCursorTarget) -> Unit,
+    /** 可选工作区加密附件网关，用于剪贴板截图/文件一键加密落盘。 */
+    private val attachments: WorkspaceAttachmentGateway? = null,
+    /** 当前触发粘贴的锚点 Block ID。 */
+    private val anchorBlockId: BlockId? = null,
 ) {
     /** 当前是否存在可复制文字，跨块范围可以含空的首块。 */
     val canCopy: Boolean get() = state.selection.isNotEmpty
@@ -53,7 +58,17 @@ internal class EditorClipboardActions(
         val selection = state.selection
         val document = state.selectedDocument
         scope.launch {
-            val content = clipboard.read() ?: return@launch
+            val content = clipboard.read()
+            if (content == null) {
+                // 系统剪贴板不含纯文本时，尝试读取截图位图或复制的文件并直接加密落盘为 Blob 附件。
+                val gateway = attachments ?: return@launch
+                val targetBlock = anchorBlockId ?: selection.blockId ?: return@launch
+                val imported = runCatching { gateway.importFromClipboard() }.getOrDefault(emptyList())
+                if (imported.isNotEmpty() && state.selectedDocument?.id == document?.id) {
+                    state.insertImportedAttachments(targetBlock, imported)
+                }
+                return@launch
+            }
             // 自动保存会替换 EditorDocument 的保存状态，但正文没有改变时仍应完成用户的粘贴。
             if (state.selectedDocument?.id == document?.id && state.selectedDocument?.note == document?.note &&
                 state.selection == selection) {
@@ -77,16 +92,17 @@ internal fun rememberEditorClipboardActions(
     controller: DocumentSelectionController?
 ): EditorClipboardActions {
     val clipboard = LocalClipboard.current
+    val attachments = LocalWorkspaceAttachments.current
     val port = remember(clipboard) { createEditorClipboard(clipboard) }
     val current by rememberUpdatedState(value)
     val scope = rememberCoroutineScope()
-    return remember(state, blockId, controller, port, scope) {
+    return remember(state, blockId, controller, port, scope, attachments) {
         EditorClipboardActions(state, {
             if (!state.selection.isCrossBlock) state.updateSelection(
                 blockId,
                 current.selection.start,
                 current.selection.end
             )
-        }, port, scope, { controller?.collapse(it) })
+        }, port, scope, { controller?.collapse(it) }, attachments = attachments, anchorBlockId = blockId)
     }
 }

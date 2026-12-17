@@ -79,10 +79,12 @@
     <string name="agent_pref_retain_percent_label">压缩后保留近期原文比例（占模型窗口 %，8–40）</string>
     <string name="agent_pref_default_model_label">默认选用模型</string>
     <string name="agent_pref_default_model_none">自动（首个已启用模型）</string>
+    <string name="agent_pref_title_model_label">标题生成专用模型</string>
+    <string name="agent_pref_title_model_follow">跟随当前会话模型</string>
     <string name="agent_pref_default_scope_label">默认检索范围</string>
     <string name="agent_scope_referenced_only">仅引用上下文</string>
     <string name="agent_scope_all_notes">全部工作区笔记</string>
-    <string name="agent_pref_max_tool_rounds_label">单轮最大工具调用步数（1–16）</string>
+    <string name="agent_pref_max_tool_rounds_label">单轮最大工具步数（0 = 无上限）</string>
     <string name="agent_pref_max_notes_label">单步最多精读笔记数（1–32）</string>
     <string name="agent_pref_max_blocks_label">单步最多读取段落块数（4–128）</string>
     <string name="agent_pref_save">保存自动压缩与偏好</string>
@@ -117,6 +119,10 @@
     <string name="settings_theme_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
+    <string name="settings_editor_width_label">编辑区内容宽度</string>
+    <string name="settings_editor_width_standard_desc">标准居中阅读栏，适合长文专注阅读与写作。</string>
+    <string name="settings_editor_width_wide_desc">宽幅铺满布局，正文随中间编辑区拖拽调宽自由舒展。</string>
+    <string name="settings_layout_reset_button">重置分栏宽度</string>
 
     <string name="agent_tab_providers">服务商与模型</string>
     <string name="agent_tab_preferences">Agent 偏好</string>
@@ -150,6 +156,16 @@
     <string name="agent_md_code_copied">已复制</string>
 
     <string name="agent_stage_connecting">正在连接模型…</string>
+    <string name="agent_stage_connecting_elapsed">正在连接模型… %1$ds</string>
+    <string name="agent_stage_waiting_first_token_elapsed">等待模型首字响应… %1$ds</string>
+    <string name="agent_stage_retrying_elapsed">%1$s，正在第 %2$d/%3$d 次重试… %4$ds</string>
+    <string name="agent_stage_retrying_no_elapsed">%1$s，正在第 %2$d/%3$d 次重试…</string>
+    <string name="agent_retry_reason_503">上游繁忙（503）</string>
+    <string name="agent_retry_reason_429">触发限流（429）</string>
+    <string name="agent_retry_reason_502">上游网关异常（502）</string>
+    <string name="agent_retry_reason_504">上游网关超时（504）</string>
+    <string name="agent_retry_reason_timeout">请求超时</string>
+    <string name="agent_retry_reason_network">连接中断</string>
     <string name="agent_stage_thinking">正在深度思考…</string>
     <string name="agent_stage_tool_preparing">正在准备调用工具…</string>
     <string name="agent_stage_tool_running">正在执行检索与工具…</string>
@@ -163,6 +179,8 @@
     <string name="agent_pref_general_knowledge_title">结合模型自身通用知识</string>
     <string name="agent_pref_general_knowledge_on_desc">默认开启：笔记优先并标注角标，笔记未覆盖的问题使用模型通用知识补充并区分来源。</string>
     <string name="agent_pref_general_knowledge_off_desc">严格仅限笔记模式：仅依据已挂载或读取到的笔记作答，绝不凭模型通用记忆补充。</string>
+    <string name="agent_pref_auto_organize_save_title">手动保存笔记后自动提示 AI 元数据整理</string>
+    <string name="agent_pref_auto_organize_save_desc">默认关闭：对「允许 AI 访问」的笔记执行手动保存后，在顶部轻横幅提示补充类型、标签与属性，绝不静默改写手写正文。</string>
 
     <string name="agent_pref_web_search_section">联网搜索服务</string>
     <string name="agent_pref_web_search_desc">在对话中点亮 🌐 开启联网搜索；支持开箱即用的内置免 Key 搜索或配置专业搜索服务，仅提取公开关键词，严禁发送私密笔记原文。</string>

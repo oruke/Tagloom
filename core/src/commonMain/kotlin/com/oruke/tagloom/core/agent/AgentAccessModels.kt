@@ -103,6 +103,12 @@ enum class AgentToolName {
 
     /** 软标记一条记忆为已过时或已取代，绝不物理删除。 */
     MEMORY_FORGET,
+
+    /** 列出 Tagloom 内置与扩展 Agent Skill 目录摘要。 */
+    LIST_SKILLS,
+
+    /** 按名称与可选小节读取指定 Agent Skill 的权威规范正文。 */
+    READ_SKILL,
 }
 
 /** 定义工具执行前需要的用户确认强度。 */

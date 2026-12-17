@@ -3,7 +3,9 @@ package com.oruke.tagloom.daemon
 import com.oruke.tagloom.core.ai.AgentCitationStatus
 import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
+import com.oruke.tagloom.core.ai.AgentMutationProposal
 import com.oruke.tagloom.core.ai.AgentSourceEntry
+import com.oruke.tagloom.core.ai.AgentWriteMode
 import com.oruke.tagloom.core.ai.AiAgentPreferences
 import com.oruke.tagloom.core.ai.AiConnectionTestResult
 import com.oruke.tagloom.core.ai.AiModelConfig
@@ -23,6 +25,7 @@ import com.oruke.tagloom.platform.WorkspaceAgentHarnessGateway
 import com.oruke.tagloom.platform.WorkspaceAgentProposalCommitOutcome
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceAgentTurnResult
+import com.oruke.tagloom.platform.WorkspaceAgentTurnRollbackOutcome
 import com.oruke.tagloom.platform.WorkspaceConnectionSaveDraft
 import com.oruke.tagloom.platform.WorkspaceDaemonConfigUpdate
 import com.oruke.tagloom.platform.WorkspaceDaemonManagementGateway
@@ -32,8 +35,10 @@ import com.oruke.tagloom.platform.WorkspaceExternalAgentGrantCreateRequest
 import com.oruke.tagloom.platform.WorkspaceExternalAgentGrantCreated
 import com.oruke.tagloom.platform.WorkspaceLinkGateway
 import com.oruke.tagloom.platform.WorkspaceNote
+import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
 import com.oruke.tagloom.platform.WorkspaceOpenResult
 import com.oruke.tagloom.platform.WorkspacePreparedCreation
+import com.oruke.tagloom.platform.WorkspaceSaveAssistantNoteOutcome
 import com.oruke.tagloom.platform.WorkspaceServerRecoveryGateway
 import com.oruke.tagloom.platform.WorkspaceServerRecoveryStatus
 import com.oruke.tagloom.platform.WorkspaceSyncConflict
@@ -162,6 +167,8 @@ internal class DaemonAgentHarnessGateway(
         retrievalScope: AiRetrievalScope,
         initialContextRefs: List<AgentContextRef>,
         initialTitle: String,
+        writeMode: AgentWriteMode,
+        boundNoteId: ObjectId?,
     ): WorkspaceAgentThreadEntry = client.call(
         op = "agentHarness.createThread",
         request = DaemonCreateThreadRequest(
@@ -171,6 +178,8 @@ internal class DaemonAgentHarnessGateway(
             retrievalScope = retrievalScope,
             initialContextRefs = initialContextRefs,
             initialTitle = initialTitle,
+            writeMode = writeMode,
+            boundNoteId = boundNoteId,
         ),
         reqSerializer = DaemonCreateThreadRequest.serializer(),
         resSerializer = WorkspaceAgentThreadEntry.serializer(),
@@ -185,6 +194,7 @@ internal class DaemonAgentHarnessGateway(
         thinkingEffort: AiThinkingEffort?,
         retrievalScope: AiRetrievalScope?,
         activeContextRefs: List<AgentContextRef>?,
+        writeMode: AgentWriteMode?,
     ): WorkspaceAgentThreadEntry = client.call(
         op = "agentHarness.updateThreadState",
         request = DaemonUpdateThreadStateRequest(
@@ -196,6 +206,7 @@ internal class DaemonAgentHarnessGateway(
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
             activeContextRefs = activeContextRefs,
+            writeMode = writeMode,
         ),
         reqSerializer = DaemonUpdateThreadStateRequest.serializer(),
         resSerializer = WorkspaceAgentThreadEntry.serializer(),
@@ -213,6 +224,8 @@ internal class DaemonAgentHarnessGateway(
         thinkingEffort: AiThinkingEffort,
         retrievalScope: AiRetrievalScope,
         webSearchEnabled: Boolean,
+        activeNoteId: ObjectId?,
+        writeMode: AgentWriteMode?,
         onProgress: (AgentHarnessProgress) -> Unit,
     ): WorkspaceAgentTurnResult = client.runAgentTurnStream(
         request = DaemonRunAgentTurnRequest(
@@ -223,6 +236,8 @@ internal class DaemonAgentHarnessGateway(
             thinkingEffort = thinkingEffort,
             retrievalScope = retrievalScope,
             webSearchEnabled = webSearchEnabled,
+            activeNoteId = activeNoteId,
+            writeMode = writeMode,
         ),
         onProgress = onProgress,
     )
@@ -278,11 +293,55 @@ internal class DaemonAgentHarnessGateway(
     override suspend fun applyProposal(
         threadId: ObjectId,
         proposalId: String,
+        applyAll: Boolean,
     ): WorkspaceAgentProposalCommitOutcome = client.call(
         op = "agentHarness.applyProposal",
-        request = DaemonProposalActionRequest(threadId, proposalId),
+        request = DaemonProposalActionRequest(threadId, proposalId, applyAll),
         reqSerializer = DaemonProposalActionRequest.serializer(),
         resSerializer = WorkspaceAgentProposalCommitOutcome.serializer(),
+    )
+
+    override suspend fun applyProposalItem(
+        threadId: ObjectId,
+        proposalId: String,
+        itemId: String,
+    ): WorkspaceAgentProposalCommitOutcome = client.call(
+        op = "agentHarness.applyProposalItem",
+        request = DaemonProposalApplyItemRequest(threadId, proposalId, itemId),
+        reqSerializer = DaemonProposalApplyItemRequest.serializer(),
+        resSerializer = WorkspaceAgentProposalCommitOutcome.serializer(),
+    )
+
+    override suspend fun saveAssistantMarkdownAsNewNote(
+        markdown: String,
+        fallbackTitle: String,
+    ): WorkspaceSaveAssistantNoteOutcome = client.call(
+        op = "agentHarness.saveAssistantNote",
+        request = DaemonSaveAssistantNoteRequest(markdown, fallbackTitle),
+        reqSerializer = DaemonSaveAssistantNoteRequest.serializer(),
+        resSerializer = WorkspaceSaveAssistantNoteOutcome.serializer(),
+    )
+
+    override suspend fun organizeNoteAsProposal(
+        noteId: ObjectId,
+        allowStyleOptimization: Boolean,
+        backgroundSilent: Boolean,
+    ): WorkspaceNoteOrganizeOutcome? = client.call(
+        op = "agentHarness.organizeNoteAsProposal",
+        request = DaemonOrganizeNoteRequest(noteId, allowStyleOptimization, backgroundSilent),
+        reqSerializer = DaemonOrganizeNoteRequest.serializer(),
+        resSerializer = DaemonNullableWrapper.serializer(WorkspaceNoteOrganizeOutcome.serializer()),
+    ).value
+
+    override suspend fun applyStandaloneProposal(
+        proposal: AgentMutationProposal,
+        onlyItemId: String?,
+        applyAll: Boolean,
+    ): WorkspaceNote = client.call(
+        op = "agentHarness.applyStandaloneProposal",
+        request = DaemonApplyStandaloneProposalRequest(proposal, onlyItemId, applyAll),
+        reqSerializer = DaemonApplyStandaloneProposalRequest.serializer(),
+        resSerializer = WorkspaceNote.serializer(),
     )
 
     override suspend fun compactThread(
@@ -293,6 +352,35 @@ internal class DaemonAgentHarnessGateway(
         request = DaemonCompactThreadRequest(threadId, activeContextRefs),
         reqSerializer = DaemonCompactThreadRequest.serializer(),
         resSerializer = WorkspaceAgentThreadEntry.serializer(),
+    )
+
+    override suspend fun generateThreadTitle(
+        threadId: ObjectId,
+        expectedCurrentTitle: String?,
+    ): WorkspaceAgentThreadEntry = client.call(
+        op = "agentHarness.generateThreadTitle",
+        request = DaemonGenerateThreadTitleRequest(threadId, expectedCurrentTitle),
+        reqSerializer = DaemonGenerateThreadTitleRequest.serializer(),
+        resSerializer = WorkspaceAgentThreadEntry.serializer(),
+    )
+
+    override suspend fun undoAutoAppliedChange(
+        threadId: ObjectId,
+        changeId: String,
+    ): WorkspaceAgentThreadEntry = client.call(
+        op = "agentHarness.undoAutoAppliedChange",
+        request = DaemonUndoAutoAppliedChangeRequest(threadId, changeId),
+        reqSerializer = DaemonUndoAutoAppliedChangeRequest.serializer(),
+        resSerializer = WorkspaceAgentThreadEntry.serializer(),
+    )
+
+    override suspend fun rollbackLastTurn(
+        threadId: ObjectId,
+    ): WorkspaceAgentTurnRollbackOutcome = client.call(
+        op = "agentHarness.rollbackLastTurn",
+        request = DaemonObjectIdRequest(threadId),
+        reqSerializer = DaemonObjectIdRequest.serializer(),
+        resSerializer = WorkspaceAgentTurnRollbackOutcome.serializer(),
     )
 }
 

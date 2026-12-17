@@ -94,9 +94,12 @@ tagloom grant --json '{
 
 ---
 
-## 4. 安装 Agent 记忆使用规范 Skill
+## 4. 安装 Agent 官方 Skills（原生写作 + 记忆管理）
 
-除了 MCP 握手时自动下发的 `instructions`，可将仓库内 [SKILL.md](skills/tagloom-memory/SKILL.md) 复制到所用 Agent 的全局 Skills 目录（例如 `~/.claude/skills/tagloom-memory/SKILL.md`、`~/.codex/skills/tagloom-memory/SKILL.md` 或 `~/.gemini/config/skills/tagloom-memory/SKILL.md`），让不同 Agent 遵循统一的冷启动召回、稳定 `memoryKey` 更新与防密钥泄露纪律。
+除了 MCP 握手时自动下发的 `instructions` 与内置的 `list_skills` / `read_skill` 工具，可将仓库根目录的标准 Skills 复制到所用 Agent 的全局 Skills 目录（例如 `~/.claude/skills/`、`~/.codex/skills/` 或 `~/.gemini/config/skills/`）：
+
+- [skills/tagloom-note-authoring/SKILL.md](../skills/tagloom-note-authoring/SKILL.md)：Tagloom 原生 `Block` + `RichText.runs` JSON 写作规范（含 `callout`、`tabs`/`tab`、`base-table`、`get_note(format="blocks")` 与 `patch_note_blocks` 最佳实践）。
+- [skills/tagloom-memory-management/SKILL.md](../skills/tagloom-memory-management/SKILL.md)：Tagloom 记忆中心冷启动召回、稳定 `memoryKey` 原位更新、去重取代与防密钥泄露纪律（旧路径 `docs/skills/tagloom-memory/SKILL.md` 继续保持同步兼容）。
 
 ---
 

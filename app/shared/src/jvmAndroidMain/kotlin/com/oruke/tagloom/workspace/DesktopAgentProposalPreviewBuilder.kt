@@ -17,6 +17,9 @@ import com.oruke.tagloom.core.domain.tag.TagResolver
 import com.oruke.tagloom.core.external.ExternalCallException
 import com.oruke.tagloom.core.external.ExternalToolArguments
 import com.oruke.tagloom.core.model.Block
+import com.oruke.tagloom.core.model.BlockDraft
+import com.oruke.tagloom.core.model.BlockDraftCodec
+import com.oruke.tagloom.core.model.BlockDraftParseResult
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NoteNormalizer
@@ -109,7 +112,7 @@ internal class DesktopAgentProposalPreviewBuilder(
             )
         } catch (err: ExternalCallException) {
             val skipped = if (err.code.contains("ai_access_policy")) 1 else 0
-            errorOutcome(callId, toolWire, err.code, "生成修改提案被拒 (${err.code})", skipped)
+            errorOutcome(callId, toolWire, err.code, "生成修改提案被拒 (${err.code})", skipped, err.diagnosticDetail)
         }
     }
 
@@ -147,7 +150,13 @@ internal class DesktopAgentProposalPreviewBuilder(
                 -> {
                     val block = blocksById[item.targetBlockId]
                         ?: throw ExternalCallException("block_anchor_missing")
-                    item.copy(oldPreview = block.extractPlainText().orEmpty().trim())
+                    val oldSubtree = listOf(BlockDraftCodec.subtreeFromBlock(block, currentNote.blocks))
+                    item.copy(
+                        oldPreview = BlockDraftCodec.toPlainSummary(oldSubtree).ifBlank {
+                            block.extractPlainText().orEmpty().trim()
+                        },
+                        oldBlocks = oldSubtree,
+                    )
                 }
                 AgentProposalItemKind.INSERT_AFTER_BLOCK -> {
                     if (item.targetBlockId !in blocksById) {
@@ -194,8 +203,22 @@ internal class DesktopAgentProposalPreviewBuilder(
         val customTags = rawTagIds.filter { it != WorkspaceDefaults.DEFAULT_NOTE_TAG_ID }.distinct()
         if (customTags.size > 1) throw ExternalCallException("note_type_invalid")
         val customTagId = customTags.singleOrNull()
-        val markdown = ExternalToolArguments.string(args, "markdown")?.trim().orEmpty()
-        val propUpdates = (args["propertyUpdates"] as? JsonObject).orEmpty()
+        if (args["markdown"] != null) {
+            throw ExternalCallException(
+                code = "invalid_arguments",
+                diagnosticDetail = "内置 create_note 不再接受 markdown 参数；请传入原生 blocks 数组并先调用 read_skill(name=\"tagloom-note-authoring\") 确认格式。",
+            )
+        }
+        val drafts: List<BlockDraft> = args["blocks"]?.let { rawBlocks ->
+            when (val parsed = BlockDraftCodec.parseDraftList(rawBlocks, pathPrefix = "blocks", allowEmpty = true)) {
+                is BlockDraftParseResult.Success -> parsed.drafts
+                is BlockDraftParseResult.Failure -> throw ExternalCallException(
+                    code = "invalid_arguments",
+                    diagnosticDetail = parsed.toDiagnosticMessage(),
+                )
+            }
+        }.orEmpty()
+        val propUpdates = ExternalToolArguments.optionalJsonObject(args, "propertyUpdates").orEmpty()
 
         val schema = session.schemaStore.load(session.unlocked)
         val tagsById = schema.tags.associate { it.payload.id to it.payload }
@@ -236,15 +259,15 @@ internal class DesktopAgentProposalPreviewBuilder(
                 newPropertyValue = jsonVal,
             )
         }
-        if (markdown.isNotEmpty()) {
+        if (drafts.isNotEmpty()) {
             items += AgentProposalItem(
                 id = session.idFactory(),
                 kind = AgentProposalItemKind.APPEND_BLOCKS,
                 toolLabel = "create_note",
-                label = "初始 Markdown 正文",
+                label = "初始正文（${drafts.size} 个原生块）",
                 oldPreview = "",
-                newPreview = markdown,
-                markdown = markdown,
+                newPreview = BlockDraftCodec.toPlainSummary(drafts),
+                blocks = drafts,
             )
         }
 
@@ -358,7 +381,7 @@ internal class DesktopAgentProposalPreviewBuilder(
     ): AgentMutationProposal {
         val target = resolveAuthorizedMutableNote(args, retrievalScope, activeRefs)
         val currentNote = target.snapshot.payload
-        val ops = NoteFineGrainedPatchService.parseBlockOperations(args)
+        val ops = NoteFineGrainedPatchService.parseBlockOperations(args, allowLegacyMarkdown = false)
         val now = session.timestampProvider()
         val draft = NoteFineGrainedPatchService.applyBlockOperations(
             note = currentNote,
@@ -371,13 +394,29 @@ internal class DesktopAgentProposalPreviewBuilder(
         val blocksById = currentNote.blocks.filterNot(Block::deleted).associateBy(Block::id)
 
         val items = ops.map { op ->
-            val oldText = op.targetBlockId?.let { blocksById[it]?.extractPlainText().orEmpty().trim() }.orEmpty()
+            val targetBlock = op.targetBlockId?.let { blocksById[it] }
+            val oldSubtree = if (
+                targetBlock != null &&
+                (op.kind == AgentProposalItemKind.REPLACE_BLOCK || op.kind == AgentProposalItemKind.REMOVE_BLOCK)
+            ) {
+                listOf(BlockDraftCodec.subtreeFromBlock(targetBlock, currentNote.blocks))
+            } else {
+                null
+            }
+            val oldText = oldSubtree?.let(BlockDraftCodec::toPlainSummary)?.ifBlank { null }
+                ?: targetBlock?.extractPlainText().orEmpty().trim()
+            val newText = op.blocks?.let(BlockDraftCodec::toPlainSummary)
+                ?: op.markdown?.trim().orEmpty()
+            val anchorSnippet = formatAnchorSnippet(targetBlock)
             val label = when (op.kind) {
-                AgentProposalItemKind.REPLACE_BLOCK -> "替换段落 · ${op.targetBlockId?.value}（保留稳定 ID）"
-                AgentProposalItemKind.INSERT_AFTER_BLOCK -> "在 ${op.targetBlockId?.value} 后插入段落"
-                AgentProposalItemKind.PREPEND_BLOCKS -> "在正文开头前插段落"
-                AgentProposalItemKind.APPEND_BLOCKS -> "在正文末尾追加段落"
-                AgentProposalItemKind.REMOVE_BLOCK -> "移除段落 · ${op.targetBlockId?.value}"
+                AgentProposalItemKind.REPLACE_BLOCK ->
+                    if (anchorSnippet != null) "替换段落 · 「$anchorSnippet」" else "替换段落"
+                AgentProposalItemKind.INSERT_AFTER_BLOCK ->
+                    if (anchorSnippet != null) "在「$anchorSnippet」后插入内容" else "在指定段落后插入内容"
+                AgentProposalItemKind.PREPEND_BLOCKS -> "在正文开头插入内容"
+                AgentProposalItemKind.APPEND_BLOCKS -> "在正文末尾追加内容"
+                AgentProposalItemKind.REMOVE_BLOCK ->
+                    if (anchorSnippet != null) "移除段落 · 「$anchorSnippet」" else "移除段落"
                 else -> "局部段落变更"
             }
             AgentProposalItem(
@@ -386,8 +425,10 @@ internal class DesktopAgentProposalPreviewBuilder(
                 toolLabel = "patch_note_blocks",
                 label = label,
                 oldPreview = if (op.kind == AgentProposalItemKind.INSERT_AFTER_BLOCK) "" else oldText,
-                newPreview = op.markdown?.trim().orEmpty(),
+                newPreview = newText,
                 targetBlockId = op.targetBlockId,
+                blocks = op.blocks,
+                oldBlocks = oldSubtree,
                 markdown = op.markdown,
             )
         }
@@ -474,15 +515,31 @@ internal class DesktopAgentProposalPreviewBuilder(
         }
     }
 
-    /** 构造写提案预演失败返回结果。 */
+    /** 提取锚点段落面向用户的可读短摘录，避免在界面标签中直接暴露原始 UUID。 */
+    private fun formatAnchorSnippet(block: Block?): String? {
+        val raw = block?.extractPlainText().orEmpty()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (raw.isEmpty()) return null
+        return if (raw.length <= 20) raw else "${raw.take(20)}…"
+    }
+
+    /** 构造写提案预演失败返回结果（附带脱敏字段路径诊断以便模型当轮自修正）。 */
     private fun errorOutcome(
         callId: String,
         toolName: String,
         errorCode: String,
         summary: String,
         skippedProtectedCount: Int = 0,
+        diagnosticDetail: String? = null,
     ): AgentProposalToolOutcome = AgentProposalToolOutcome(
-        resultJson = """{"error":"$errorCode"}""",
+        resultJson = CanonicalJson.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                put("error", errorCode)
+                diagnosticDetail?.takeIf(String::isNotBlank)?.let { detail -> put("detail", detail) }
+            },
+        ),
         proposal = null,
         trace = AgentToolTrace(
             callId = callId,

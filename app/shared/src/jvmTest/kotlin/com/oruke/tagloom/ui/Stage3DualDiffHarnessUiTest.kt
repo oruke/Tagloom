@@ -155,7 +155,7 @@ class Stage3DualDiffHarnessUiTest {
                         waitForTag("agent-hub-right-diff-pane")
                         waitForTag("agent-shared-diff-canvas")
                         onNodeWithTag("agent-diff-untouched-blk-sync-1").assertIsDisplayed()
-                        onNode(hasText("原位对照审阅 · 已选采纳 3 / 3 处变更", substring = true)).assertIsDisplayed()
+                        onNode(hasText("已选 3 / 3 处", substring = true)).assertIsDisplayed()
                         saveScreenshot("stage3-wide-hub-right-diff.png")
 
                         // 将第 3 个变更项（insert_after_block）切换为「跳过」
@@ -163,14 +163,14 @@ class Stage3DualDiffHarnessUiTest {
                         assertEquals(3, skipButtons.size)
                         onNodeWithTag(skipButtons[2]).performClick()
                         waitForIdle()
-                        onNode(hasText("原位对照审阅 · 已选采纳 2 / 3 处变更", substring = true)).assertIsDisplayed()
+                        onNode(hasText("已选 2 / 3 处", substring = true)).assertIsDisplayed()
                         onNode(hasText("应用所选变更 (2)", substring = true)).assertIsDisplayed()
 
                         // 点击右上角「在笔记页打开」-> 无损穿透到左侧编辑页原位 Diff + 右侧 AgentCompanionPane，且已跳过项 100% 保留！
                         onNodeWithTag("agent-diff-open-in-note-button").performClick()
                         waitForTag("editor-inplace-diff-container")
                         waitForTag("agent-companion-pane")
-                        onNode(hasText("原位对照审阅 · 已选采纳 2 / 3 处变更", substring = true)).assertIsDisplayed()
+                        onNode(hasText("已选 2 / 3 处", substring = true)).assertIsDisplayed()
                         onNode(hasText("应用所选变更 (2)", substring = true)).assertIsDisplayed()
                         saveScreenshot("stage3-wide-editor-left-diff.png")
 
@@ -287,27 +287,28 @@ class Stage3DualDiffHarnessUiTest {
                         device.gateway.lock()
                     }
 
-                    // 4. 乐观锁冲突拦截与「基于最新内容重算提案」恢复验收：打开审阅验证冲突拦截横幅并重算提交
+                    // 4. 乐观锁冲突拦截与「基于最新内容重算提案」恢复验收（ADR-022：最新一轮手改碰过期时隐藏失效审阅按钮，重算后恢复审阅与提交）
                     runDesktopComposeUiTest(width = 1360, height = 860) {
                         setContent { App(capabilities = device.capabilities) }
                         waitForTag("workspace-sidebar")
 
                         onNodeWithTag("editor-companion-toggle").performClick()
                         waitForTag("agent-companion-pane")
-                        waitForTag("agent-proposal-review-left-$secondProposalId")
-                        onNodeWithTag("agent-proposal-review-left-$secondProposalId").performClick()
-                        waitForTag("editor-inplace-diff-container")
-                        waitForTag("agent-diff-banner-conflict")
-                        onNodeWithTag("agent-diff-apply-button").assertIsNotEnabled()
-                        onNodeWithTag("agent-diff-recalc-button").assertIsDisplayed()
-                        onNodeWithTag("agent-diff-copy-button").assertIsDisplayed()
+                        waitForTag("agent-proposal-conflict-warning-$secondProposalId")
+                        assertTrue(
+                            onAllNodesWithTag("agent-proposal-review-left-$secondProposalId").fetchSemanticsNodes().isEmpty(),
+                            "过期态提案不应再展示无法直接应用的审阅 Diff 按钮",
+                        )
+                        onNodeWithTag("agent-proposal-recalc-$secondProposalId").assertIsDisplayed()
+                        onNodeWithTag("agent-proposal-copy-$secondProposalId").assertIsDisplayed()
                         saveScreenshot("stage3-wide-revision-conflict.png")
 
-                        // 点击「基于最新内容重算提案」-> 冲突解除，随后点击「应用所选变更」成功原子提交！
-                        onNodeWithTag("agent-diff-recalc-button").performClick()
-                        waitUntil(timeoutMillis = 10_000) {
-                            onAllNodesWithTag("agent-diff-banner-conflict").fetchSemanticsNodes().isEmpty()
-                        }
+                        // 点击「基于最新内容重算提案」-> 冲突解除，立即恢复审阅按钮与一键应用，再进入原位 Diff 原子提交！
+                        onNodeWithTag("agent-proposal-recalc-$secondProposalId").performClick()
+                        waitForTag("agent-proposal-review-left-$secondProposalId")
+                        waitForIdle()
+                        onNodeWithTag("agent-proposal-review-left-$secondProposalId").performClick()
+                        waitForTag("editor-inplace-diff-container")
                         waitForIdle()
                         onNodeWithTag("agent-diff-apply-button").performClick()
                         waitUntil(timeoutMillis = 20_000) {
@@ -474,10 +475,10 @@ private class UiStage3LoopbackProvider : AutoCloseable {
         val sse = if (!endsWithToolResult) {
             if (turnIndex.incrementAndGet() == 1) {
                 val metaArgs = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$contextRev\",\"propertyUpdates\":{\"prop-status\":\"opt-done\"}}"""
-                val blockArgs = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$contextRev\",\"operations\":[{\"op\":\"replace_block\",\"blockId\":\"blk-sync-2\",\"markdown\":\"Note 使用真实共同祖先执行三方合并；已完成 Windows 桌面与 Android 双端 19 阶段现场验收。\"},{\"op\":\"insert_after_block\",\"blockId\":\"blk-sync-2\",\"markdown\":\"可选补充：支持按段落恢复孤立加注。\"}]}"""
+                val blockArgs = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$contextRev\",\"operations\":[{\"op\":\"replace_block\",\"blockId\":\"blk-sync-2\",\"blocks\":[{\"type\":\"paragraph\",\"content\":{\"_contentType\":\"rich-text\",\"richText\":{\"runs\":[{\"text\":\"Note 使用真实共同祖先执行三方合并；已完成 Windows 桌面与 Android 双端 19 阶段现场验收。\"}]}}}]},{\"op\":\"insert_after_block\",\"blockId\":\"blk-sync-2\",\"blocks\":[{\"type\":\"paragraph\",\"content\":{\"_contentType\":\"rich-text\",\"richText\":{\"runs\":[{\"text\":\"可选补充：支持按段落恢复孤立加注。\"}]}}}]}]}"""
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_meta_1\",\"type\":\"function\",\"function\":{\"name\":\"update_note_metadata\",\"arguments\":\"$metaArgs\"}},{\"index\":1,\"id\":\"call_blk_1\",\"type\":\"function\",\"function\":{\"name\":\"patch_note_blocks\",\"arguments\":\"$blockArgs\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":320,\"completion_tokens\":65}}\n\ndata: [DONE]\n\n"
             } else {
-                val appendArgs = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$contextRev\",\"operations\":[{\"op\":\"append_blocks\",\"markdown\":\"新增性能压测结论：单事务落盘延迟低于 15ms。\"}]}"""
+                val appendArgs = """{\"noteId\":\"$targetNoteId\",\"expectedRevision\":\"$contextRev\",\"operations\":[{\"op\":\"append_blocks\",\"blocks\":[{\"type\":\"paragraph\",\"content\":{\"_contentType\":\"rich-text\",\"richText\":{\"runs\":[{\"text\":\"新增性能压测结论：单事务落盘延迟低于 15ms。\"}]}}}]}]}"""
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_blk_2\",\"type\":\"function\",\"function\":{\"name\":\"patch_note_blocks\",\"arguments\":\"$appendArgs\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":380,\"completion_tokens\":40}}\n\ndata: [DONE]\n\n"
             }
         } else {

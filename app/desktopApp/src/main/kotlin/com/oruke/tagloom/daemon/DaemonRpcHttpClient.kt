@@ -1,6 +1,8 @@
 package com.oruke.tagloom.daemon
 
 import com.oruke.tagloom.core.ai.AgentHarnessProgress
+import com.oruke.tagloom.core.ai.AiErrorKind
+import com.oruke.tagloom.core.ai.AiProviderException
 import com.oruke.tagloom.platform.WorkspaceAgentTurnResult
 import com.oruke.tagloom.platform.WorkspaceDaemonStatus
 import io.ktor.client.HttpClient
@@ -261,15 +263,37 @@ class DaemonRpcHttpClient(
     }
 
     /**
-     * 根据错误类型元数据构造对应的 Kotlin 异常。
+     * 根据错误类型元数据构造对应的 Kotlin 异常（无损还原 [AiProviderException] 脱敏错误分类与状态码）。
      *
      * @param error 反序列化后的错误描述。
      * @return 还原后的运行时异常。
      */
     private fun buildRpcException(error: DaemonRpcError): RuntimeException = when (error.exceptionKind) {
+        "AiProviderException" -> decodeAiProviderException(error)
         "IllegalArgumentException" -> IllegalArgumentException(error.message)
         "SecurityException" -> SecurityException(error.message)
         else -> IllegalStateException(error.message)
+    }
+
+    /**
+     * 将 Daemon 编码的 `ai:<kind>:<statusCode>:<diagnosticCode>` 还原为领域层 [AiProviderException]。
+     *
+     * @param error Daemon RPC 错误对象。
+     * @return 还原后的 [AiProviderException]。
+     */
+    private fun decodeAiProviderException(error: DaemonRpcError): AiProviderException {
+        val parts = error.code.split(':', limit = 4)
+        val kind = parts.getOrNull(1)?.let { raw ->
+            runCatching { AiErrorKind.valueOf(raw) }.getOrNull()
+        } ?: AiErrorKind.SERVER_ERROR
+        val statusCode = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it > 0 }
+        val diagnosticCode = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+            ?: error.message.take(64).ifBlank { kind.name.lowercase() }
+        return AiProviderException(
+            kind = kind,
+            statusCode = statusCode,
+            diagnosticCode = diagnosticCode,
+        )
     }
 
     companion object {

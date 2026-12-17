@@ -1,6 +1,7 @@
 package com.oruke.tagloom.daemon
 
 import com.oruke.tagloom.automation.LocalApiException
+import com.oruke.tagloom.core.ai.AiProviderException
 import com.oruke.tagloom.core.model.DatabaseDefinition
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.SavedQuery
@@ -36,6 +37,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import java.nio.file.Path
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -132,18 +134,31 @@ internal fun Application.installDaemonRpcRoutes(host: TagloomDaemonHost) {
                                     thinkingEffort = request.thinkingEffort,
                                     retrievalScope = request.retrievalScope,
                                     webSearchEnabled = request.webSearchEnabled,
+                                    activeNoteId = request.activeNoteId,
+                                    writeMode = request.writeMode,
                                     onProgress = { progress ->
                                         channel.trySend(DaemonAgentTurnStreamFrame(kind = "progress", progress = progress))
                                     },
                                 )
+                                result.output.errorCode?.let { errorCode ->
+                                    // 本轮重试耗尽并已按 Codex 断点模式落盘时，仍向 daemon.log 输出脱敏时间戳与精准错误码便于排障。
+                                    System.err.println(
+                                        "[${Instant.now()}] tagloom-daemon agent/turn interrupted: errorCode=$errorCode",
+                                    )
+                                }
                                 channel.send(DaemonAgentTurnStreamFrame(kind = "result", result = result))
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (error: Throwable) {
+                                val rpcError = error.toDaemonRpcError()
+                                // 仅向 daemon.log 记录脱敏时间戳、异常类型与诊断码，严禁输出任何密钥、提示词或笔记明文。
+                                System.err.println(
+                                    "[${Instant.now()}] tagloom-daemon agent/turn failed: kind=${rpcError.exceptionKind} code=${rpcError.code}",
+                                )
                                 channel.send(
                                     DaemonAgentTurnStreamFrame(
                                         kind = "error",
-                                        error = error.toDaemonRpcError(),
+                                        error = rpcError,
                                     ),
                                 )
                             } finally {
@@ -364,13 +379,21 @@ private suspend fun ApplicationCall.respondDaemonRpcError(error: Throwable) {
 }
 
 /**
- * 将异常映射为有界、安全的 [DaemonRpcError] 结构。
+ * 将异常映射为有界、安全的 [DaemonRpcError] 结构，完整保留 [AiProviderException] 的脱敏分类与状态码。
  *
  * @return 可跨本机回环传输的错误对象。
  */
 private fun Throwable.toDaemonRpcError(): DaemonRpcError {
+    if (this is AiProviderException) {
+        val safeDiag = diagnosticCode.take(64).ifBlank { kind.name.lowercase() }
+        return DaemonRpcError(
+            code = "ai:${kind.name}:${statusCode ?: 0}:$safeDiag",
+            message = safeDiag,
+            exceptionKind = "AiProviderException",
+        )
+    }
     val kind = this::class.simpleName ?: "IllegalStateException"
-    val safeMessage = message?.take(512)?.ifBlank { kind } ?: kind
+    val safeMessage = message?.take(128)?.ifBlank { kind } ?: kind
     return DaemonRpcError(
         code = kind.lowercase(),
         message = safeMessage,

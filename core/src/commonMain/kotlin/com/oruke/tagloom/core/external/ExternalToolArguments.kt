@@ -1,5 +1,6 @@
 package com.oruke.tagloom.core.external
 
+import com.oruke.tagloom.core.protocol.CanonicalJson
 import kotlinx.serialization.json.*
 
 /** 统一解析外部工具参数，不把无效参数值写入错误或日志。 */
@@ -51,6 +52,29 @@ object ExternalToolArguments {
         }
         if (result.distinct().size != result.size) throw ExternalCallException("invalid_arguments")
         return result
+    }
+
+    /**
+     * 读取可选自由键值对 JSON 对象参数，同时兼容模型直接传入 `JsonObject` 或 JSON 对象字符串（如 Gemini 降级参数）。
+     *
+     * @param args 协议参数对象。
+     * @param key 参数名称。
+     * @return 解析后的 [JsonObject]；缺省、显式 `null` 或空字符串时返回 `null`。
+     */
+    fun optionalJsonObject(args: JsonObject, key: String): JsonObject? {
+        val raw = args[key] ?: return null
+        return when (raw) {
+            is JsonNull -> null
+            is JsonObject -> raw
+            is JsonPrimitive -> {
+                if (!raw.isString) throw ExternalCallException("invalid_arguments")
+                val trimmed = raw.content.trim()
+                if (trimmed.isEmpty()) return null
+                runCatching { CanonicalJson.format.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+                    ?: throw ExternalCallException("invalid_arguments")
+            }
+            else -> throw ExternalCallException("invalid_arguments")
+        }
     }
 
     /**

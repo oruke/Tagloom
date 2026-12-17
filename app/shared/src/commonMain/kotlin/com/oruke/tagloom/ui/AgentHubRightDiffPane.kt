@@ -113,16 +113,18 @@ internal fun AgentHubRightDiffPane(
                 }
 
                 if (!isCompactOverlay) {
-                    IconButton(
-                        onClick = controller::closeProposalDiff,
-                        modifier = Modifier.size(30.dp).testTag("agent-diff-close-pane-button"),
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.ic_close),
-                            contentDescription = stringResource(Res.string.agent_diff_exit_review),
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    AgentIconTooltip(text = stringResource(Res.string.agent_diff_exit_review)) {
+                        IconButton(
+                            onClick = controller::closeProposalDiff,
+                            modifier = Modifier.size(30.dp).testTag("agent-diff-close-pane-button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_close),
+                                contentDescription = stringResource(Res.string.agent_diff_exit_review),
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

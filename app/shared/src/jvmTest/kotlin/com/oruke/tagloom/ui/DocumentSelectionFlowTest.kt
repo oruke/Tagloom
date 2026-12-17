@@ -359,7 +359,7 @@ class DocumentSelectionFlowTest {
 
     /** 通过生产保存菜单等待加密快照确认。 */
     private fun ComposeUiTest.save() {
-        onNodeWithText("⋯").performClick()
+        onNodeWithTag("editor-more-button").performClick()
         onNode(hasText("立即保存", substring = true) and hasClickAction()).performClick()
         waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
     }

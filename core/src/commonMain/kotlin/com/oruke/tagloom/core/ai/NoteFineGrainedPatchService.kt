@@ -10,12 +10,20 @@ import com.oruke.tagloom.core.model.BaseTableBlockContent
 import com.oruke.tagloom.core.model.BaseTableColumn
 import com.oruke.tagloom.core.model.BaseTableTextCell
 import com.oruke.tagloom.core.model.Block
+import com.oruke.tagloom.core.model.BlockDraft
+import com.oruke.tagloom.core.model.BlockDraftCodec
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.BlockTypes
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnBlockContent
+import com.oruke.tagloom.core.model.ColumnsBlockContent
 import com.oruke.tagloom.core.model.DatabaseBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.DividerBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NoteReferenceBlockContent
 import com.oruke.tagloom.core.model.RichText
@@ -42,10 +50,14 @@ object NoteFineGrainedPatchService {
      * 解析并校验 `patch_note_blocks` 工具参数中的 `operations` 数组。
      *
      * @param args 工具协议参数对象。
+     * @param allowLegacyMarkdown 是否允许外部旧脚本以 `markdown` 回退；内置 Agent 必须传 `false`。
      * @return 按输入顺序排列的强类型块操作列表。
      */
-    fun parseBlockOperations(args: JsonObject): List<ParsedBlockPatchOperation> =
-        NoteFineGrainedPatchParser.parseBlockOperations(args)
+    fun parseBlockOperations(
+        args: JsonObject,
+        allowLegacyMarkdown: Boolean = true,
+    ): List<ParsedBlockPatchOperation> =
+        NoteFineGrainedPatchParser.parseBlockOperations(args, allowLegacyMarkdown = allowLegacyMarkdown)
 
     /**
      * 解析并校验 `update_note_metadata` 工具参数。
@@ -96,17 +108,28 @@ object NoteFineGrainedPatchService {
                     val targetId = requireNotNull(op.targetBlockId)
                     val target = blocks.singleOrNull { it.id == targetId && !it.deleted }
                         ?: throw ExternalCallException("not_found")
-                    requirePatchableLeafOrContentBlock(target, blocks, note.defaultTabId)
-                    val imported = importFragment(requireNotNull(op.markdown), importedAt, blockIdFactory, tableIdFactory)
-                    extraAnnotations.putAll(imported.annotations)
-                    val replacementSiblings = imported.blocks.mapIndexed { idx, parsed ->
+                    requirePatchableTargetBlock(target, note.defaultTabId)
+                    // 若目标块是带子块的容器（如 Callout 或嵌套列表），替换时将其原有后代标记为 tombstone，同时保留目标块自身稳定 ID。
+                    val oldDescendantIds = collectSubtreeIds(target.id, blocks) - target.id
+                    if (oldDescendantIds.isNotEmpty()) {
+                        blocks = blocks.map { candidate ->
+                            if (candidate.id in oldDescendantIds) candidate.copy(deleted = true) else candidate
+                        }
+                    }
+                    val resolved = resolveOperationBlocks(op, target.parentId, importedAt, blockIdFactory, tableIdFactory)
+                    extraAnnotations.putAll(resolved.annotations)
+                    val firstOriginalId = resolved.topLevelSiblings.first().id
+                    val replacementSiblings = resolved.topLevelSiblings.mapIndexed { idx, parsed ->
                         if (idx == 0) {
                             parsed.copy(id = target.id, parentId = target.parentId)
                         } else {
                             parsed.copy(parentId = target.parentId)
                         }
                     }
-                    blocks = replaceActiveSiblingAndReindex(blocks, target, replacementSiblings)
+                    val remappedDescendants = resolved.descendants.map { child ->
+                        if (child.parentId == firstOriginalId) child.copy(parentId = target.id) else child
+                    }
+                    blocks = replaceActiveSiblingAndReindex(blocks, target, replacementSiblings) + remappedDescendants
                 }
 
                 AgentProposalItemKind.INSERT_AFTER_BLOCK -> {
@@ -116,36 +139,52 @@ object NoteFineGrainedPatchService {
                     if (anchor.type == BlockTypes.TABS) {
                         throw ExternalCallException("block_operation_invalid")
                     }
-                    val imported = importFragment(requireNotNull(op.markdown), importedAt, blockIdFactory, tableIdFactory)
-                    extraAnnotations.putAll(imported.annotations)
-                    blocks = if (anchor.type == BlockTypes.TAB) {
-                        val children = imported.blocks.map { it.copy(parentId = anchor.id) }
-                        insertBoundarySiblingsAndReindex(blocks, parentId = anchor.id, newBlocks = children, prepend = false)
+                    val targetParent = if (anchor.type == BlockTypes.TAB || anchor.type == BlockTypes.COLUMN) {
+                        anchor.id
                     } else {
-                        val siblings = imported.blocks.map { it.copy(parentId = anchor.parentId) }
-                        insertAfterActiveSiblingAndReindex(blocks, anchor, siblings)
+                        anchor.parentId
+                    }
+                    val resolved = resolveOperationBlocks(op, targetParent, importedAt, blockIdFactory, tableIdFactory)
+                    extraAnnotations.putAll(resolved.annotations)
+                    blocks = if (anchor.type == BlockTypes.TAB || anchor.type == BlockTypes.COLUMN) {
+                        insertBoundarySiblingsAndReindex(
+                            allBlocks = blocks,
+                            parentId = anchor.id,
+                            newBlocks = resolved.topLevelSiblings,
+                            prepend = false,
+                        ) + resolved.descendants
+                    } else {
+                        insertAfterActiveSiblingAndReindex(blocks, anchor, resolved.topLevelSiblings) + resolved.descendants
                     }
                 }
 
                 AgentProposalItemKind.PREPEND_BLOCKS -> {
-                    val imported = importFragment(requireNotNull(op.markdown), importedAt, blockIdFactory, tableIdFactory)
-                    extraAnnotations.putAll(imported.annotations)
-                    val rootNew = imported.blocks.map { it.copy(parentId = null) }
-                    blocks = insertBoundarySiblingsAndReindex(blocks, parentId = null, newBlocks = rootNew, prepend = true)
+                    val resolved = resolveOperationBlocks(op, null, importedAt, blockIdFactory, tableIdFactory)
+                    extraAnnotations.putAll(resolved.annotations)
+                    blocks = insertBoundarySiblingsAndReindex(
+                        allBlocks = blocks,
+                        parentId = null,
+                        newBlocks = resolved.topLevelSiblings,
+                        prepend = true,
+                    ) + resolved.descendants
                 }
 
                 AgentProposalItemKind.APPEND_BLOCKS -> {
-                    val imported = importFragment(requireNotNull(op.markdown), importedAt, blockIdFactory, tableIdFactory)
-                    extraAnnotations.putAll(imported.annotations)
-                    val rootNew = imported.blocks.map { it.copy(parentId = null) }
-                    blocks = insertBoundarySiblingsAndReindex(blocks, parentId = null, newBlocks = rootNew, prepend = false)
+                    val resolved = resolveOperationBlocks(op, null, importedAt, blockIdFactory, tableIdFactory)
+                    extraAnnotations.putAll(resolved.annotations)
+                    blocks = insertBoundarySiblingsAndReindex(
+                        allBlocks = blocks,
+                        parentId = null,
+                        newBlocks = resolved.topLevelSiblings,
+                        prepend = false,
+                    ) + resolved.descendants
                 }
 
                 AgentProposalItemKind.REMOVE_BLOCK -> {
                     val targetId = requireNotNull(op.targetBlockId)
                     val target = blocks.singleOrNull { it.id == targetId && !it.deleted }
                         ?: throw ExternalCallException("not_found")
-                    requirePatchableLeafOrContentBlock(target, blocks, note.defaultTabId)
+                    requirePatchableTargetBlock(target, note.defaultTabId)
                     val subtreeIds = collectSubtreeIds(target.id, blocks)
                     blocks = blocks.map { candidate ->
                         if (candidate.id in subtreeIds) candidate.copy(deleted = true) else candidate
@@ -214,6 +253,7 @@ object NoteFineGrainedPatchService {
                 -> blockOps += ParsedBlockPatchOperation(
                     kind = item.kind,
                     targetBlockId = item.targetBlockId,
+                    blocks = item.blocks,
                     markdown = item.markdown,
                 )
             }
@@ -225,22 +265,74 @@ object NoteFineGrainedPatchService {
     }
 
     /**
-     * 校验局部补丁不允许直接摧毁 `TABS` 容器、`TAB` 页签节点、默认页签或仍挂载活动子块的父节点。
+     * 封装单条块补丁展开后的顶层同级块、嵌套后代块与可选加注集合。
+     */
+    private data class ResolvedOperationBlocks(
+        /** 挂载到目标 `parentId` 下的顶层新块列表（参与同级 `orderKey` 重排）。 */
+        val topLevelSiblings: List<Block>,
+        /** 位于新块内部的子树后代块列表（保留各自 `parentId` 与 `orderKey`）。 */
+        val descendants: List<Block>,
+        /** 历史 Markdown 回退路径导入的加注定义。 */
+        val annotations: Map<AnnotationId, Annotation> = emptyMap(),
+    )
+
+    /**
+     * 将单条块操作载荷解析为可安全挂入文档树的顶层块与嵌套后代块（优先原生 `blocks`，外部旧调用兼容 `markdown`）。
+     *
+     * @param op 单条块补丁操作。
+     * @param targetParentId 顶层新块归属的父级容器 ID。
+     * @param importedAt 新导入加注使用的时间戳。
+     * @param blockIdFactory 分配不透明稳定块 ID 的工厂。
+     * @param tableIdFactory 分配表格行列不透明 ID 的工厂。
+     * @return 拆分后的顶层块、后代块与加注集合。
+     */
+    private fun resolveOperationBlocks(
+        op: ParsedBlockPatchOperation,
+        targetParentId: BlockId?,
+        importedAt: String,
+        blockIdFactory: () -> BlockId,
+        tableIdFactory: () -> String,
+    ): ResolvedOperationBlocks {
+        val drafts: List<BlockDraft>? = op.blocks
+        if (drafts != null) {
+            if (drafts.isEmpty()) throw ExternalCallException("invalid_arguments")
+            val expanded = BlockDraftCodec.expandToBlocks(
+                drafts = drafts,
+                parentId = targetParentId,
+                startingOrderIndex = 0,
+                blockIdFactory = blockIdFactory,
+                tableElementIdFactory = tableIdFactory,
+            )
+            val (topLevel, nested) = expanded.partition { it.parentId == targetParentId }
+            if (topLevel.isEmpty()) throw ExternalCallException("invalid_arguments")
+            return ResolvedOperationBlocks(topLevelSiblings = topLevel, descendants = nested)
+        }
+        val imported = importFragment(requireNotNull(op.markdown), importedAt, blockIdFactory, tableIdFactory)
+        val (rawTop, rawNested) = imported.blocks.partition { it.parentId == null }
+        val topLevel = rawTop.map { it.copy(parentId = targetParentId) }
+        if (topLevel.isEmpty()) throw ExternalCallException("invalid_arguments")
+        return ResolvedOperationBlocks(
+            topLevelSiblings = topLevel,
+            descendants = rawNested,
+            annotations = imported.annotations,
+        )
+    }
+
+    /**
+     * 校验局部补丁不允许直接摧毁 `TABS` 容器、`TAB` 页签节点或笔记默认页签；允许替换/移除普通块及 `callout`/列表子树。
      *
      * @param target 待替换或待移除的目标块。
-     * @param allBlocks 笔记全部块列表。
      * @param defaultTabId 笔记默认页签 ID。
      */
-    private fun requirePatchableLeafOrContentBlock(
+    private fun requirePatchableTargetBlock(
         target: Block,
-        allBlocks: List<Block>,
         defaultTabId: BlockId?,
     ) {
-        if (target.type == BlockTypes.TABS || target.type == BlockTypes.TAB || target.id == defaultTabId) {
-            throw ExternalCallException("block_operation_invalid")
-        }
-        val hasActiveChildren = allBlocks.any { !it.deleted && it.parentId == target.id }
-        if (hasActiveChildren) {
+        if (target.type == BlockTypes.TABS ||
+            target.type == BlockTypes.TAB ||
+            target.type == BlockTypes.COLUMN ||
+            target.id == defaultTabId
+        ) {
             throw ExternalCallException("block_operation_invalid")
         }
     }
@@ -434,12 +526,18 @@ object NoteFineGrainedPatchService {
                 is TodoBlockContent -> listOf(content.richText)
                 is AttachmentBlockContent -> listOf(content.caption)
                 is TabBlockContent -> listOf(content.title)
+                is CalloutBlockContent -> listOf(content.title)
+                is DiagramBlockContent -> listOf(content.caption)
+                is MathBlockContent -> listOf(content.caption)
                 is BaseTableBlockContent -> buildList {
                     add(content.title)
                     addAll(content.columns.map(BaseTableColumn::name))
                     addAll(content.rows.flatMap { row -> row.cells.values.mapNotNull { (it as? BaseTableTextCell)?.richText } })
                 }
                 is CodeBlockContent,
+                is CodeDiffBlockContent,
+                ColumnsBlockContent,
+                is ColumnBlockContent,
                 is DatabaseBlockContent,
                 DividerBlockContent,
                 is NoteReferenceBlockContent,

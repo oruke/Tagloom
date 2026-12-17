@@ -182,7 +182,10 @@ object WorkspaceConfigValidator {
         if (preferences.defaultModelId != null && preferences.defaultModelId.isBlank()) {
             violations += "preferences-default-model-blank"
         }
-        if (preferences.maxToolRounds !in 1..20) {
+        if (preferences.titleModelId != null && preferences.titleModelId.isBlank()) {
+            violations += "preferences-title-model-blank"
+        }
+        if (preferences.maxToolRounds !in 0..200) {
             violations += "preferences-max-tool-rounds-out-of-range"
         }
         if (preferences.maxNotes !in 1..100) {

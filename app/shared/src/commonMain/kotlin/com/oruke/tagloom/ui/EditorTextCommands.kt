@@ -47,6 +47,8 @@ internal fun applyCommand(
     onCursorRequest: (EditorCursorTarget) -> Unit,
     onCreateDatabaseBlock: (BlockId) -> Unit,
     onCreateLink: ((BlockId) -> Unit)? = null,
+    onPickAttachment: ((BlockId, Boolean) -> Unit)? = null,
+    onPickNoteEmbed: ((BlockId) -> Unit)? = null,
 ) {
     if (slashTrigger != null) {
         val currentText = block.editableRichText()?.plainText.orEmpty()
@@ -59,9 +61,24 @@ internal fun applyCommand(
         onCreateLink?.invoke(block.id)
         return
     }
-    if (command.type == com.oruke.tagloom.editor.EditorBlockType.DATABASE) {
-        onCreateDatabaseBlock(block.id)
-        return
+    when (command.type) {
+        com.oruke.tagloom.editor.EditorBlockType.DATABASE -> {
+            onCreateDatabaseBlock(block.id)
+            return
+        }
+        com.oruke.tagloom.editor.EditorBlockType.IMAGE -> {
+            onPickAttachment?.invoke(block.id, true)
+            return
+        }
+        com.oruke.tagloom.editor.EditorBlockType.FILE -> {
+            onPickAttachment?.invoke(block.id, false)
+            return
+        }
+        com.oruke.tagloom.editor.EditorBlockType.NOTE_EMBED -> {
+            onPickNoteEmbed?.invoke(block.id)
+            return
+        }
+        else -> Unit
     }
     state.turnBlockInto(block.id, command.type)?.let(onCursorRequest)
 }

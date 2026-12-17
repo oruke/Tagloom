@@ -1,10 +1,14 @@
 package com.oruke.tagloom.workspace
 
 import com.oruke.tagloom.core.agent.*
+import com.oruke.tagloom.core.ai.skills.AgentSkillReadResult
+import com.oruke.tagloom.core.ai.skills.AgentSkillRegistry
+import com.oruke.tagloom.core.ai.skills.AgentSkillSummary
 import com.oruke.tagloom.core.external.*
 import com.oruke.tagloom.core.index.*
 import com.oruke.tagloom.core.model.*
 import com.oruke.tagloom.core.protocol.CanonicalJson
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
 
 /** 复用权威快照和派生索引执行外部与内置只读工具，所有返回结果均在分页前经过授权范围与 `AiAccessPolicy` 过滤。 */
@@ -48,7 +52,45 @@ internal class DesktopAgentReadService(
         val schema = DesktopAgentSchemaService(session, principal)
         val target = ExternalToolArguments.string(args, "noteId")?.let { note(ObjectId(it)) }
         return when (request.tool) {
-            AgentToolName.GET_NOTE -> externalNoteJson(requireNotNull(target))
+            AgentToolName.GET_NOTE -> {
+                val stored = requireNotNull(target)
+                val format = ExternalToolArguments.string(args, "format")?.trim()?.lowercase()
+                when {
+                    format == "compact" -> {
+                        val policyResolver = session.loadAiAccessPolicyResolver()
+                        val noteOffset = ExternalToolArguments.integer(args, "offset", 0, 0..1_000_000)
+                        val noteLimit = ExternalToolArguments.integer(
+                            args,
+                            "limit",
+                            DesktopAgentCompactReader.DEFAULT_PAGE_LIMIT,
+                            1..DesktopAgentCompactReader.MAX_PAGE_LIMIT,
+                        )
+                        DesktopAgentCompactReader.readPaginated(
+                            stored = stored,
+                            tagsById = policyResolver.tags,
+                            offset = noteOffset,
+                            limit = noteLimit,
+                        ).payload
+                    }
+                    format == "blocks" && ("offset" in args || "limit" in args) -> {
+                        val policyResolver = session.loadAiAccessPolicyResolver()
+                        val noteOffset = ExternalToolArguments.integer(args, "offset", 0, 0..1_000_000)
+                        val noteLimit = ExternalToolArguments.integer(
+                            args,
+                            "limit",
+                            DesktopAgentCompactReader.DEFAULT_PAGE_LIMIT,
+                            1..DesktopAgentCompactReader.MAX_PAGE_LIMIT,
+                        )
+                        DesktopAgentCompactReader.readPaginatedBlocks(
+                            stored = stored,
+                            tagsById = policyResolver.tags,
+                            offset = noteOffset,
+                            limit = noteLimit,
+                        ).payload
+                    }
+                    else -> externalNoteJson(stored)
+                }
+            }
             AgentToolName.GET_BLOCK -> buildJsonObject {
                 val block = requireNotNull(target).snapshot.payload.blocks.singleOrNull {
                     it.id.value == ExternalToolArguments.string(args, "blockId", true)
@@ -130,6 +172,22 @@ internal class DesktopAgentReadService(
                     allowedNoteIds = principal.allowedNoteIds,
                 ),
             ).first
+            AgentToolName.LIST_SKILLS -> buildJsonObject {
+                put(
+                    "skills",
+                    CanonicalJson.format.encodeToJsonElement(
+                        ListSerializer(AgentSkillSummary.serializer()),
+                        AgentSkillRegistry.DEFAULT.listSummaries(),
+                    ),
+                )
+            }
+            AgentToolName.READ_SKILL -> {
+                val name = ExternalToolArguments.string(args, "name", true)!!.trim()
+                val section = ExternalToolArguments.string(args, "section")
+                val result = AgentSkillRegistry.DEFAULT.readSkill(name, section)
+                    ?: throw ExternalCallException("not_found")
+                CanonicalJson.format.encodeToJsonElement(AgentSkillReadResult.serializer(), result)
+            }
             else -> throw ExternalCallException("tool_unavailable")
         }
     }

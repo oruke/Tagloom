@@ -5,10 +5,16 @@ import com.oruke.tagloom.core.model.AttachmentBlockContent
 import com.oruke.tagloom.core.model.BaseTableBlockContent
 import com.oruke.tagloom.core.model.BaseTableTextCell
 import com.oruke.tagloom.core.model.BlockContent
+import com.oruke.tagloom.core.model.CalloutBlockContent
 import com.oruke.tagloom.core.model.CodeBlockContent
+import com.oruke.tagloom.core.model.CodeDiffBlockContent
+import com.oruke.tagloom.core.model.ColumnBlockContent
+import com.oruke.tagloom.core.model.ColumnsBlockContent
 import com.oruke.tagloom.core.model.DatabaseBlockContent
+import com.oruke.tagloom.core.model.DiagramBlockContent
 import com.oruke.tagloom.core.model.DividerBlockContent
 import com.oruke.tagloom.core.model.HeadingBlockContent
+import com.oruke.tagloom.core.model.MathBlockContent
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NoteReferenceBlockContent
 import com.oruke.tagloom.core.model.RichText
@@ -104,6 +110,9 @@ internal object MarkdownPasteAnnotationReducer {
         is TodoBlockContent -> content.copy(richText = transform(content.richText))
         is AttachmentBlockContent -> content.copy(caption = transform(content.caption))
         is TabBlockContent -> content.copy(title = transform(content.title))
+        is CalloutBlockContent -> content.copy(title = transform(content.title))
+        is DiagramBlockContent -> content.copy(caption = transform(content.caption))
+        is MathBlockContent -> content.copy(caption = transform(content.caption))
         is BaseTableBlockContent -> content.copy(
             title = transform(content.title),
             columns = content.columns.map { column -> column.copy(name = transform(column.name)) },
@@ -114,6 +123,9 @@ internal object MarkdownPasteAnnotationReducer {
             },
         )
         is CodeBlockContent,
+        is CodeDiffBlockContent,
+        ColumnsBlockContent,
+        is ColumnBlockContent,
         is DatabaseBlockContent,
         DividerBlockContent,
         is NoteReferenceBlockContent,

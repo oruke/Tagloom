@@ -15,6 +15,7 @@ Tagloom 是用户的端到端加密长期记忆中心与个人知识工作区。
 2. 当任务需要历史偏好、既往决策、踩坑经验或个人笔记背景时，调用 `memory_recall`（需要联查普通笔记时设 `includeNotes=true`）。
 3. 当用户明说“记住”、纠正你的行为偏好、敲定重要架构决策/环境配置/踩坑复盘时，主动静默调用 `memory_remember` 落盘，并在回复末尾用简短一句告知已记录内容；同主题优先使用稳定 `memoryKey` 原位更新，过时事实使用 `supersedesMemoryId` 取代旧条或调用 `memory_forget` 软标失效。
 4. 严禁记录一次性对话流水账，严禁将任何明文密码、API Key、私钥或 Recovery Key 写入记忆；遇到 `ai_access_policy_locked` 或 `ai_access_policy_reference_only` 拒绝时请尊重用户隐私边界，不要尝试绕过。
+5. 创建或修改普通笔记（`create_note` / `patch_note_blocks`）前，请先调用 `read_skill(name="tagloom-note-authoring")` 获取 Tagloom 原生 `Block` + `RichText.runs` JSON 写作规范（支持原生 `callout` 提示卡片、`tabs`/`tab`、`base-table` 与零损耗行内样式），并在精修既有笔记前优先用 `get_note(noteId, format="blocks")` 查看真实底层结构；随时可通过 `list_skills` 发现全部官方技能。
 """
 
 /** 将官方 MCP stdio 协议代理到本机 API，不解锁工作区，不向 stdout 写协议之外的内容。 */

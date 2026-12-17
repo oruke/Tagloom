@@ -36,7 +36,86 @@ internal fun LinkReferenceBlock(state: TagloomEditorState, block: Block, onOpenN
     val uri = LocalUriHandler.current
     var menu by remember(block.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val compact = (block.attributes["referenceDisplay"] as? JsonPrimitive)?.content == "inline"
+    val displayMode = block.noteReferenceDisplayMode()
+    val compact = displayMode == NoteReferenceDisplayModes.INLINE
+
+    val updateDisplayMode: (String) -> Unit = { nextMode ->
+        state.updateBlock(block.id) {
+            it.copy(
+                attributes = JsonObject(
+                    it.attributes + (BlockAttributeKeys.REFERENCE_DISPLAY to JsonPrimitive(nextMode))
+                )
+            )
+        }
+    }
+
+    val referenceMenuContent: @Composable () -> Unit = {
+        Box {
+            IconButton(
+                onClick = { menu = true },
+                Modifier.size(32.dp)
+            ) {
+                Icon(
+                    painterResource(Res.drawable.ic_more),
+                    stringResource(Res.string.link_reference_menu),
+                    Modifier.size(18.dp)
+                )
+            }
+            TagloomDropdownMenu(menu, { menu = false }) {
+                TagloomMenuItem(
+                    stringResource(Res.string.link_open_note),
+                    enabled = target != null,
+                    onClick = { menu = false; onOpenNote(content.noteId) })
+                if (url != null) {
+                    TagloomMenuItem(
+                        stringResource(Res.string.link_open_web),
+                        onClick = { menu = false; runCatching { uri.openUri(url.value) } })
+                    TagloomMenuItem(
+                        stringResource(Res.string.link_refresh),
+                        onClick = { menu = false; links?.refreshInBackground(content.noteId) })
+                }
+                if (displayMode != NoteReferenceDisplayModes.PREVIEW) {
+                    TagloomMenuItem(
+                        stringResource(Res.string.link_reference_preview),
+                        onClick = { menu = false; updateDisplayMode(NoteReferenceDisplayModes.PREVIEW) },
+                    )
+                }
+                if (displayMode != NoteReferenceDisplayModes.INLINE) {
+                    TagloomMenuItem(
+                        stringResource(Res.string.link_reference_inline),
+                        onClick = { menu = false; updateDisplayMode(NoteReferenceDisplayModes.INLINE) },
+                    )
+                }
+                if (displayMode != NoteReferenceDisplayModes.EMBED) {
+                    TagloomMenuItem(
+                        text = "嵌入原文内容",
+                        onClick = { menu = false; updateDisplayMode(NoteReferenceDisplayModes.EMBED) },
+                    )
+                }
+                TagloomMenuDivider()
+                if (links?.undoCreation?.let { it.referenceId == block.id && it.sourceId == state.selectedDocumentId } == true) TagloomMenuItem(
+                    stringResource(Res.string.link_undo),
+                    onClick = { menu = false; scope.launch { links.undoLastCreation() } })
+                TagloomMenuItem(
+                    stringResource(Res.string.link_remove_reference),
+                    destructive = true,
+                    onClick = { menu = false; state.deleteBlock(block.id) })
+            }
+        }
+    }
+
+    if (displayMode == NoteReferenceDisplayModes.EMBED) {
+        NoteEmbedBlockContent(
+            state = state,
+            hostNoteId = state.selectedDocumentId,
+            block = block,
+            content = content,
+            onOpenNote = onOpenNote,
+            menuContent = referenceMenuContent,
+        )
+        return
+    }
+
     Surface(
         Modifier.fillMaxWidth().testTag("note-reference-${block.id.value}"),
         color = MaterialTheme.colorScheme.surface,
@@ -93,53 +172,7 @@ internal fun LinkReferenceBlock(state: TagloomEditorState, block: Block, onOpenN
                             Modifier.size(18.dp)
                         )
                     }
-                    Box {
-                        IconButton(
-                            onClick = { menu = true },
-                            Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                painterResource(Res.drawable.ic_more),
-                                stringResource(Res.string.link_reference_menu),
-                                Modifier.size(18.dp)
-                            )
-                        }
-                        TagloomDropdownMenu(menu, { menu = false }) {
-                            TagloomMenuItem(
-                                stringResource(Res.string.link_open_note),
-                                enabled = target != null,
-                                onClick = { menu = false; onOpenNote(content.noteId) })
-                            if (url != null) {
-                                TagloomMenuItem(
-                                    stringResource(Res.string.link_open_web),
-                                    onClick = { menu = false; runCatching { uri.openUri(url.value) } })
-                                TagloomMenuItem(
-                                    stringResource(Res.string.link_refresh),
-                                    onClick = { menu = false; links?.refreshInBackground(content.noteId) })
-                            }
-                            TagloomMenuItem(
-                                stringResource(if (compact) Res.string.link_reference_preview else Res.string.link_reference_inline),
-                                onClick = {
-                                    menu = false; state.updateBlock(block.id) {
-                                    it.copy(
-                                        attributes = JsonObject(
-                                            it.attributes + ("referenceDisplay" to JsonPrimitive(
-                                                if (compact) "preview" else "inline"
-                                            ))
-                                        )
-                                    )
-                                }
-                                })
-                            TagloomMenuDivider()
-                            if (links?.undoCreation?.let { it.referenceId == block.id && it.sourceId == state.selectedDocumentId } == true) TagloomMenuItem(
-                                stringResource(Res.string.link_undo),
-                                onClick = { menu = false; scope.launch { links.undoLastCreation() } })
-                            TagloomMenuItem(
-                                stringResource(Res.string.link_remove_reference),
-                                destructive = true,
-                                onClick = { menu = false; state.deleteBlock(block.id) })
-                        }
-                    }
+                    referenceMenuContent()
                 }
             }
             if (target == null) NoteReferenceTargetPicker(state, block)

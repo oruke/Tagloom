@@ -123,15 +123,17 @@ internal class DesktopAgentProposalService(
     }
 
     /**
-     * 将所选采纳项与会话提案 `APPLIED` 状态在单次 `TransactionCoordinator` 原子确认点中落盘。
+     * 将所选采纳项（或 [applyAll] 为真时的全部变更项）与会话提案 `APPLIED` 状态在单次 `TransactionCoordinator` 原子确认点中落盘。
      *
      * @param threadId 所属会话 ID。
      * @param proposalId 目标提案 ID。
+     * @param applyAll 为 `true` 时忽略单项跳过状态应用提案全部变更项。
      * @return 同时确认后的权威笔记与最新会话条目。
      */
     suspend fun applyProposal(
         threadId: ObjectId,
         proposalId: String,
+        applyAll: Boolean = false,
     ): WorkspaceAgentProposalCommitOutcome = session.sessionMutex.withLock {
         session.requireWritable()
         val loadedThread = loadThreadRecordLocked(threadId)
@@ -140,93 +142,130 @@ internal class DesktopAgentProposalService(
         if (proposal.status != AgentProposalStatus.PENDING) {
             throw ExternalCallException("proposal_not_pending")
         }
-        val acceptedItems = proposal.items.filter { it.accepted }
-        if (acceptedItems.isEmpty()) {
+        val itemsToApply = if (applyAll) proposal.items else proposal.items.filter { it.accepted }
+        if (itemsToApply.isEmpty()) {
             throw ExternalCallException("no_items_accepted")
         }
-        if (SystemDatabaseDefinitions.isProtectedSystemPage(proposal.noteId)) {
-            throw ExternalCallException("protected_system_page")
-        }
-
-        val allNoteSnapshots = session.projection.loadSnapshots()
-        val previousSnapshot = allNoteSnapshots.singleOrNull { it.header.objectId == proposal.noteId }
-        val baseNote: Note
-        if (proposal.kind == AgentProposalKind.CREATE_NOTE) {
-            if (previousSnapshot != null) throw ExternalCallException("revision_conflict")
-            val initialTitle = acceptedItems.firstOrNull { it.kind == AgentProposalItemKind.TITLE }?.newTitle
-                ?: proposal.noteTitle
-            baseNote = Note(title = initialTitle, directTagIds = listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID))
-        } else {
-            val activePrevious = previousSnapshot?.takeUnless { it.header.deleted }
-                ?: throw ExternalCallException("not_found")
-            if (activePrevious.header.revision.externalText() != proposal.expectedRevision) {
-                throw ExternalCallException("revision_conflict")
-            }
-            val policy = session.loadAiAccessPolicyResolver().resolveEffectiveNotePolicy(activePrevious.payload)
-            if (policy == AiAccessPolicy.LOCKED) {
-                throw ExternalCallException("ai_access_policy_locked")
-            }
-            if (proposal.schemaRevisions.isNotEmpty()) {
-                val expectedSchema = proposal.schemaRevisions.entries.associate { (objId, revText) ->
-                    ObjectId(objId) to parseExternalRevision(revText)
-                }
-                DesktopAgentNoteSchemaService(session).requireUnchanged(expectedSchema)
-            }
-            baseNote = activePrevious.payload
-        }
-
-        val committedAt = session.timestampProvider()
-        val synthesized = NoteFineGrainedPatchService.applyAcceptedProposalItems(
-            baseNote = baseNote,
-            acceptedItems = acceptedItems,
-            updatedAt = committedAt,
-            blockIdFactory = { BlockId(session.idFactory()) },
-            tableIdFactory = session.idFactory,
+        commitThreadProposalItemsLocked(
+            loadedThread = loadedThread,
+            proposal = proposal,
+            itemsToApply = itemsToApply,
+            remainingItems = emptyList(),
         )
-        val normalized = NoteNormalizer.normalize(synthesized)
-        if (normalized.title.isBlank() || normalized.title.length > 4096 || normalized.blocks.size > 5000 ||
-            NoteValidator.validate(normalized).isNotEmpty()
-        ) {
-            throw ExternalCallException("note_invalid")
+    }
+
+    /**
+     * 立即原子应用待审阅提案中的单个变更项：若为最后一项则完结提案为 `APPLIED`，否则移除该项并推进剩余项的 `expectedRevision`。
+     *
+     * @param threadId 所属会话 ID。
+     * @param proposalId 目标提案 ID。
+     * @param itemId 待立即提交的单个变更项 ID。
+     * @return 新确认的权威笔记与更新后的会话条目。
+     */
+    suspend fun applyProposalItem(
+        threadId: ObjectId,
+        proposalId: String,
+        itemId: String,
+    ): WorkspaceAgentProposalCommitOutcome = session.sessionMutex.withLock {
+        session.requireWritable()
+        val loadedThread = loadThreadRecordLocked(threadId)
+        val proposal = loadedThread.thread.proposals.firstOrNull { it.id == proposalId }
+            ?: throw ExternalCallException("proposal_not_found")
+        if (proposal.status != AgentProposalStatus.PENDING) {
+            throw ExternalCallException("proposal_not_pending")
         }
-        val schemaValidated = DesktopAgentNoteSchemaService(session).prepare(normalized, previousSnapshot?.payload)
-        val cleanedProps = schemaValidated.note.copy(
-            propertyValues = schemaValidated.note.propertyValues.filterValues { it.value != JsonNull },
+        val targetItem = proposal.items.firstOrNull { it.id == itemId }
+            ?: throw ExternalCallException("proposal_item_not_found")
+        val remaining = proposal.items.filterNot { it.id == itemId }
+        commitThreadProposalItemsLocked(
+            loadedThread = loadedThread,
+            proposal = proposal,
+            itemsToApply = listOf(targetItem),
+            remainingItems = remaining,
         )
-        val withRoot = if (previousSnapshot == null && WorkspaceDefaults.DEFAULT_NOTE_TAG_ID !in cleanedProps.directTagIds) {
-            cleanedProps.copy(directTagIds = cleanedProps.directTagIds + WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
-        } else {
-            cleanedProps
-        }
-        if (LinkNoteSchemas.TYPE_ID in withRoot.directTagIds) {
-            val catalog = session.schemaStore.load(session.unlocked)
-            LinkNotePolicy.validate(
-                withRoot,
-                catalog.properties.firstOrNull { it.payload.id == LinkNoteSchemas.GROUP_ID }?.payload,
+    }
+
+    /**
+     * 原子提交不属于聊天会话的独立提案（用于编辑页「✦ AI 整理」与保存建议横幅），支持单块立即应用或全量/已选应用。
+     *
+     * @param proposal 独立待审阅提案对象。
+     * @param onlyItemId 非空时仅提交该单个变更项。
+     * @param applyAll 为 `true` 时一键提交全部变更项。
+     * @return 新确认的权威笔记快照。
+     */
+    suspend fun applyStandaloneProposal(
+        proposal: AgentMutationProposal,
+        onlyItemId: String? = null,
+        applyAll: Boolean = false,
+    ): WorkspaceNote = session.sessionMutex.withLock {
+        session.requireWritable()
+        val itemsToApply = when {
+            onlyItemId != null -> listOf(
+                proposal.items.firstOrNull { it.id == onlyItemId }
+                    ?: throw ExternalCallException("proposal_item_not_found"),
             )
+            applyAll -> proposal.items
+            else -> proposal.items.filter { it.accepted }
         }
-        val finalNotePayload = LinkNotePolicy.protectManualEdits(previousSnapshot?.payload, withRoot)
+        if (itemsToApply.isEmpty()) {
+            throw ExternalCallException("no_items_accepted")
+        }
+        val prepared = synthesizeAndValidateProposalNoteLocked(proposal, itemsToApply)
+        val stored = session.saveNoteLocked(
+            objectId = proposal.noteId,
+            note = prepared.finalNotePayload,
+            expectedRevision = prepared.previousSnapshot?.header?.revision,
+        )
+        onCommitted()
+        WorkspaceNote(
+            id = stored.id,
+            note = stored.snapshot.payload,
+            revision = stored.snapshot.header.revision,
+            createdAt = stored.snapshot.header.createdAt,
+            updatedAt = stored.snapshot.header.updatedAt,
+        )
+    }
 
+    /** 在会话互斥锁内执行提案目标笔记 + 持久化会话单事务提交，并在部分应用时推进剩余项基准 revision。 */
+    private suspend fun commitThreadProposalItemsLocked(
+        loadedThread: LoadedThreadRecord,
+        proposal: AgentMutationProposal,
+        itemsToApply: List<com.oruke.tagloom.core.ai.AgentProposalItem>,
+        remainingItems: List<com.oruke.tagloom.core.ai.AgentProposalItem>,
+    ): WorkspaceAgentProposalCommitOutcome {
+        val prepared = synthesizeAndValidateProposalNoteLocked(proposal, itemsToApply)
+        val committedAt = prepared.committedAt
         val txId = TransactionId(session.idFactory())
         val noteSequence = session.nextActorSequence
         val noteHlc = session.hybridClock.next()
         val newNoteRevText = "${session.actorId.value}:$noteSequence"
 
-        val appliedProposal = proposal.copy(
-            noteTitle = finalNotePayload.title,
-            status = AgentProposalStatus.APPLIED,
-            appliedRevision = newNoteRevText,
-            appliedSummary = "${acceptedItems.size}/${proposal.items.size}",
-            updatedAt = committedAt,
-        )
+        val updatedProposal = if (remainingItems.isEmpty()) {
+            proposal.copy(
+                noteTitle = prepared.finalNotePayload.title,
+                status = AgentProposalStatus.APPLIED,
+                appliedRevision = newNoteRevText,
+                appliedSummary = "${itemsToApply.size}/${proposal.items.size}",
+                updatedAt = committedAt,
+            )
+        } else {
+            proposal.copy(
+                kind = AgentProposalKind.PATCH_NOTE,
+                noteTitle = prepared.finalNotePayload.title,
+                expectedRevision = newNoteRevText,
+                status = AgentProposalStatus.PENDING,
+                items = remainingItems,
+                updatedAt = committedAt,
+            )
+        }
         val updatedThread = loadedThread.thread.copy(
-            proposals = loadedThread.thread.proposals.map { if (it.id == proposalId) appliedProposal else it },
+            proposals = loadedThread.thread.proposals.map { if (it.id == proposal.id) updatedProposal else it },
         )
 
         val noteRequest = NoteSnapshotTransactionRequest(
             objectId = proposal.noteId,
-            note = finalNotePayload,
-            previousSnapshot = previousSnapshot,
+            note = prepared.finalNotePayload,
+            previousSnapshot = prepared.previousSnapshot,
             actorId = session.actorId,
             actorSequence = noteSequence,
             transactionId = txId,
@@ -276,7 +315,7 @@ internal class DesktopAgentProposalService(
         onCommitted()
 
         val noteSnap = commitResult.noteSnapshot
-        WorkspaceAgentProposalCommitOutcome(
+        return WorkspaceAgentProposalCommitOutcome(
             entry = finalThreadEntry,
             committedNote = WorkspaceNote(
                 id = noteSnap.header.objectId,
@@ -285,6 +324,79 @@ internal class DesktopAgentProposalService(
                 createdAt = noteSnap.header.createdAt,
                 updatedAt = noteSnap.header.updatedAt,
             ),
+        )
+    }
+
+    /** 统一校验提案权限、revision 乐观锁、Schema、LinkNotePolicy 并合成最终规范化 Note 载荷。 */
+    private suspend fun synthesizeAndValidateProposalNoteLocked(
+        proposal: AgentMutationProposal,
+        itemsToApply: List<com.oruke.tagloom.core.ai.AgentProposalItem>,
+    ): PreparedProposalNoteCommit {
+        if (SystemDatabaseDefinitions.isProtectedSystemPage(proposal.noteId)) {
+            throw ExternalCallException("protected_system_page")
+        }
+        val allNoteSnapshots = session.projection.loadSnapshots()
+        val previousSnapshot = allNoteSnapshots.singleOrNull { it.header.objectId == proposal.noteId }
+        val baseNote: Note
+        if (proposal.kind == AgentProposalKind.CREATE_NOTE) {
+            if (previousSnapshot != null) throw ExternalCallException("revision_conflict")
+            val initialTitle = itemsToApply.firstOrNull { it.kind == AgentProposalItemKind.TITLE }?.newTitle
+                ?: proposal.noteTitle
+            baseNote = Note(title = initialTitle, directTagIds = listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID))
+        } else {
+            val activePrevious = previousSnapshot?.takeUnless { it.header.deleted }
+                ?: throw ExternalCallException("not_found")
+            if (activePrevious.header.revision.externalText() != proposal.expectedRevision) {
+                throw ExternalCallException("revision_conflict")
+            }
+            val policy = session.loadAiAccessPolicyResolver().resolveEffectiveNotePolicy(activePrevious.payload)
+            if (policy == AiAccessPolicy.LOCKED) {
+                throw ExternalCallException("ai_access_policy_locked")
+            }
+            if (proposal.schemaRevisions.isNotEmpty()) {
+                val expectedSchema = proposal.schemaRevisions.entries.associate { (objId, revText) ->
+                    ObjectId(objId) to parseExternalRevision(revText)
+                }
+                DesktopAgentNoteSchemaService(session).requireUnchanged(expectedSchema)
+            }
+            baseNote = activePrevious.payload
+        }
+
+        val committedAt = session.timestampProvider()
+        val synthesized = NoteFineGrainedPatchService.applyAcceptedProposalItems(
+            baseNote = baseNote,
+            acceptedItems = itemsToApply,
+            updatedAt = committedAt,
+            blockIdFactory = { BlockId(session.idFactory()) },
+            tableIdFactory = session.idFactory,
+        )
+        val normalized = NoteNormalizer.normalize(synthesized)
+        if (normalized.title.isBlank() || normalized.title.length > 4096 || normalized.blocks.size > 5000 ||
+            NoteValidator.validate(normalized).isNotEmpty()
+        ) {
+            throw ExternalCallException("note_invalid")
+        }
+        val schemaValidated = DesktopAgentNoteSchemaService(session).prepare(normalized, previousSnapshot?.payload)
+        val cleanedProps = schemaValidated.note.copy(
+            propertyValues = schemaValidated.note.propertyValues.filterValues { it.value != JsonNull },
+        )
+        val withRoot = if (previousSnapshot == null && WorkspaceDefaults.DEFAULT_NOTE_TAG_ID !in cleanedProps.directTagIds) {
+            cleanedProps.copy(directTagIds = cleanedProps.directTagIds + WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
+        } else {
+            cleanedProps
+        }
+        if (LinkNoteSchemas.TYPE_ID in withRoot.directTagIds) {
+            val catalog = session.schemaStore.load(session.unlocked)
+            LinkNotePolicy.validate(
+                withRoot,
+                catalog.properties.firstOrNull { it.payload.id == LinkNoteSchemas.GROUP_ID }?.payload,
+            )
+        }
+        val finalNotePayload = LinkNotePolicy.protectManualEdits(previousSnapshot?.payload, withRoot)
+        return PreparedProposalNoteCommit(
+            previousSnapshot = previousSnapshot,
+            finalNotePayload = finalNotePayload,
+            committedAt = committedAt,
         )
     }
 
@@ -351,6 +463,16 @@ internal class DesktopAgentProposalService(
         return WorkspaceAgentThreadEntry(result.snapshot.payload, incognito = false, revision = result.snapshot.header.revision)
     }
 }
+
+/** 封装已通过全部门禁校验、待进入原子事务提交的提案笔记载荷与提交时间。 */
+private data class PreparedProposalNoteCommit(
+    /** 更新前的既有笔记快照；新建笔记时为空。 */
+    val previousSnapshot: ObjectSnapshot<Note>?,
+    /** 已规范化并通过 Schema 与 LinkNotePolicy 校验的最终 Note 载荷。 */
+    val finalNotePayload: Note,
+    /** 本次提交统一 UTC 时间戳。 */
+    val committedAt: String,
+)
 
 /** 封装会话锁内读取到的无痕或持久化会话上下文。 */
 private data class LoadedThreadRecord(

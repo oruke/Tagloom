@@ -17,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +32,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.ai.AiModelConfig
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceSavedQuery
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
 import tagloom.app.shared.generated.resources.agent_close_companion
+import tagloom.app.shared.generated.resources.agent_companion_group_current_note
+import tagloom.app.shared.generated.resources.agent_companion_group_current_note_empty
+import tagloom.app.shared.generated.resources.agent_companion_group_other_threads
 import tagloom.app.shared.generated.resources.agent_expand_to_fullscreen
 import tagloom.app.shared.generated.resources.agent_sidebar_incognito_thread
 import tagloom.app.shared.generated.resources.agent_sidebar_new_thread
@@ -65,8 +70,9 @@ internal fun AgentCompanionPane(
     val scope = rememberCoroutineScope()
     var threadMenuOpen by remember { mutableStateOf(false) }
     val selectedEntry = controller.selectedThreadEntry
-    val activeThreads = remember(controller.threads) {
-        controller.threads.filterNot { it.thread.archived }
+    val targetNoteId = controller.currentCompanionTargetNoteId()
+    val threadGroups = remember(controller.threads, targetNoteId) {
+        controller.companionThreadGroups()
     }
     val currentTitle = selectedEntry?.thread?.title
         ?: stringResource(Res.string.agent_thread_default_title)
@@ -111,105 +117,164 @@ internal fun AgentCompanionPane(
                         onDismissRequest = { threadMenuOpen = false },
                     ) {
                         Column(Modifier.widthIn(min = 240.dp, max = 300.dp).padding(vertical = 4.dp)) {
-                            activeThreads.forEach { item ->
-                                val isCurrent = item.id == controller.selectedThreadId
-                                Surface(
+                            if (targetNoteId != null) {
+                                Text(
+                                    text = stringResource(Res.string.agent_companion_group_current_note),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        .testTag("agent-companion-group-current-note"),
+                                )
+                                if (threadGroups.noteThreads.isEmpty()) {
+                                    Text(
+                                        text = stringResource(Res.string.agent_companion_group_current_note_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                } else {
+                                    threadGroups.noteThreads.forEach { item ->
+                                        CompanionThreadDropdownRow(
+                                            item = item,
+                                            isCurrent = item.id == controller.selectedThreadId,
+                                            onSelect = {
+                                                threadMenuOpen = false
+                                                scope.launch {
+                                                    controller.selectThreadForViewing(item.id, openFullScreen = false)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                if (threadGroups.otherThreads.isNotEmpty()) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.agent_companion_group_other_threads),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .testTag("agent-companion-group-other-threads"),
+                                    )
+                                    threadGroups.otherThreads.take(8).forEach { item ->
+                                        CompanionThreadDropdownRow(
+                                            item = item,
+                                            isCurrent = item.id == controller.selectedThreadId,
+                                            onSelect = {
+                                                threadMenuOpen = false
+                                                scope.launch {
+                                                    controller.selectThreadForViewing(item.id, openFullScreen = false)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                threadGroups.otherThreads.forEach { item ->
+                                    CompanionThreadDropdownRow(
+                                        item = item,
+                                        isCurrent = item.id == controller.selectedThreadId,
+                                        onSelect = {
                                             threadMenuOpen = false
                                             scope.launch {
                                                 controller.selectThreadForViewing(item.id, openFullScreen = false)
                                             }
-                                        }
-                                        .testTag("agent-companion-thread-item-${item.id.value}"),
-                                    color = if (isCurrent) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.surface,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (item.incognito) {
-                                            Icon(painterResource(Res.drawable.ic_incognito), null, Modifier.size(13.dp))
-                                        }
-                                        Text(
-                                            text = item.thread.title,
-                                            modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            controller.startNewThread(
-                                incognito = false,
-                                openFullScreen = false,
-                                initialRefs = controller.defaultCompanionNoteRefs(),
-                            )
-                        }
-                    },
-                    modifier = Modifier.size(30.dp).testTag("agent-companion-new-thread"),
+                AgentIconTooltip(
+                    text = stringResource(Res.string.agent_sidebar_new_thread),
+                    position = TooltipAnchorPosition.Below,
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_plus),
-                        contentDescription = stringResource(Res.string.agent_sidebar_new_thread),
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                controller.startNewThread(
+                                    incognito = false,
+                                    openFullScreen = false,
+                                    initialRefs = controller.defaultCompanionNoteRefs(),
+                                    boundNoteId = targetNoteId,
+                                )
+                            }
+                        },
+                        modifier = Modifier.size(30.dp).testTag("agent-companion-new-thread"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_plus),
+                            contentDescription = stringResource(Res.string.agent_sidebar_new_thread),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            controller.startNewThread(
-                                incognito = true,
-                                openFullScreen = false,
-                                initialRefs = controller.defaultCompanionNoteRefs(),
-                            )
-                        }
-                    },
-                    modifier = Modifier.size(30.dp).testTag("agent-companion-incognito-thread"),
+                AgentIconTooltip(
+                    text = stringResource(Res.string.agent_sidebar_incognito_thread),
+                    position = TooltipAnchorPosition.Below,
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_incognito),
-                        contentDescription = stringResource(Res.string.agent_sidebar_incognito_thread),
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                controller.startNewThread(
+                                    incognito = true,
+                                    openFullScreen = false,
+                                    initialRefs = controller.defaultCompanionNoteRefs(),
+                                    boundNoteId = targetNoteId,
+                                )
+                            }
+                        },
+                        modifier = Modifier.size(30.dp).testTag("agent-companion-incognito-thread"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_incognito),
+                            contentDescription = stringResource(Res.string.agent_sidebar_incognito_thread),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = controller::expandCompanionToFullScreen,
-                    modifier = Modifier.size(30.dp).testTag("agent-expand-fullscreen-button"),
+                AgentIconTooltip(
+                    text = stringResource(Res.string.agent_expand_to_fullscreen),
+                    position = TooltipAnchorPosition.Below,
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_expand_full),
-                        contentDescription = stringResource(Res.string.agent_expand_to_fullscreen),
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    IconButton(
+                        onClick = controller::expandCompanionToFullScreen,
+                        modifier = Modifier.size(30.dp).testTag("agent-expand-fullscreen-button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_expand_full),
+                            contentDescription = stringResource(Res.string.agent_expand_to_fullscreen),
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = { controller.companionVisible = false },
-                    modifier = Modifier.size(30.dp).testTag("agent-close-companion-button"),
+                AgentIconTooltip(
+                    text = stringResource(Res.string.agent_close_companion),
+                    position = TooltipAnchorPosition.Below,
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_close),
-                        contentDescription = stringResource(Res.string.agent_close_companion),
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    IconButton(
+                        onClick = { controller.companionVisible = false },
+                        modifier = Modifier.size(30.dp).testTag("agent-close-companion-button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_close),
+                            contentDescription = stringResource(Res.string.agent_close_companion),
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -222,6 +287,7 @@ internal fun AgentCompanionPane(
                     readiness = controller.readiness,
                     turnErrorCode = controller.turnErrorCode,
                     onOpenSettings = onOpenSettings,
+                    onDismissError = controller::dismissTurnError,
                 )
 
                 val liveForSelected = controller.liveProgress?.takeIf {
@@ -235,14 +301,35 @@ internal fun AgentCompanionPane(
                     liveProgress = liveForSelected,
                     citationStatuses = controller.citationStatuses,
                     onJumpToCitation = { src -> controller.jumpToCitation(src, isCompactViewport) },
+                    onJumpToNote = { noteId -> controller.openNoteFromAutoApplied(noteId, isCompactViewport) },
+                    editorState = editorState,
+                    onLocateContextRef = { ref -> controller.jumpToContextRef(ref, isCompactViewport) },
                     onAppendToNote = { md -> controller.appendMessageToCurrentNote(md, onSaveEditorChanges) },
                     onSaveAsNewNote = { md, title -> controller.saveMessageAsNewNote(md, title, onSaveEditorChanges) },
+                    onSaveAsNewNoteAsync = { md, title ->
+                        controller.saveMessageAsNewNoteWithAi(md, title, onSaveEditorChanges)?.organizedByAi == true
+                    },
+                    turnActionsEnabled = controller.runningThreadId == null && !controller.turnRollbackBusy,
+                    onRetryLastTurn = { controller.retryLastTurn(backgroundScope = scope) },
+                    onWithdrawLastTurn = { controller.withdrawLastTurn() },
                     proposalSlot = { msgId, streaming, onNotice ->
                         AgentProposalCardList(
                             controller = controller,
                             messageId = msgId,
                             isStreaming = streaming,
                             inFullScreenHub = false,
+                            onNotice = onNotice,
+                        )
+                        val autoChanges = if (streaming) {
+                            liveForSelected?.autoAppliedChanges.orEmpty()
+                        } else {
+                            selectedEntry?.thread?.autoAppliedChanges?.filter { it.messageId == msgId }.orEmpty()
+                        }
+                        AgentAutoAppliedChangeList(
+                            controller = controller,
+                            changes = autoChanges,
+                            isStreaming = streaming,
+                            onJumpToNote = { noteId -> controller.openNoteFromAutoApplied(noteId, isCompactViewport) },
                             onNotice = onNotice,
                         )
                     },
@@ -255,8 +342,49 @@ internal fun AgentCompanionPane(
                     savedQueries = savedQueries,
                     enabledModels = enabledModels,
                     onOpenSettings = onOpenSettings,
+                    isCompactViewport = isCompactViewport,
                 )
             }
+        }
+    }
+}
+
+/**
+ * 渲染伴随栏顶部会话切换下拉菜单中的单条会话选项行。
+ *
+ * @param item 待展示的会话条目。
+ * @param isCurrent 是否为当前正选中的会话。
+ * @param onSelect 点击切换会话回调。
+ */
+@Composable
+private fun CompanionThreadDropdownRow(
+    item: WorkspaceAgentThreadEntry,
+    isCurrent: Boolean,
+    onSelect: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .testTag("agent-companion-thread-item-${item.id.value}"),
+        color = if (isCurrent) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+        else MaterialTheme.colorScheme.surface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (item.incognito) {
+                Icon(painterResource(Res.drawable.ic_incognito), null, Modifier.size(13.dp))
+            }
+            Text(
+                text = item.thread.title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -136,7 +136,9 @@ class Stage4CompactionReplicaSyncTest {
                     assertNotNull(turn2.output.triggeredCompaction, "越过 80% 水位后应自动写入 CompactionItem")
                     assertEquals(1, turn2.entry.thread.compactions.size)
                     assertEquals(80, turn2.entry.thread.compactions.single().triggerPercent)
-                    assertEquals(listOf(blockRef), turn2.entry.thread.activeContextRefs)
+                    // ADR-019 单轮发送附件语义：本轮引用随 userMessage 留档，作曲框活跃引用自动清空
+                    assertEquals(listOf(blockRef), turn2.output.userMessage.contextRefs)
+                    assertTrue(turn2.entry.thread.activeContextRefs.isEmpty())
 
                     // 发布到盲同步服务器并在设备 B 恢复，验证模型窗口配置与自动压缩节点完整同步
                     peerA.gateway.serverRecovery.publish(env.address, env.bootstrap, initialRecoveryKey)

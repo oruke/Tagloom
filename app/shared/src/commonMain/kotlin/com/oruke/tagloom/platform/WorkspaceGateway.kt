@@ -446,4 +446,7 @@ interface WorkspaceGateway {
 
     /** 关闭索引、销毁会话密钥并立即使全部旧调用失效。 */
     suspend fun lock()
+
+    /** 可选加密 Blob 附件网关（预览或未装配环境为空）。 */
+    val attachments: WorkspaceAttachmentGateway? get() = null
 }

@@ -32,8 +32,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.ai.AgentCompactionItem
+import com.oruke.tagloom.core.ai.AgentContextRef
 import com.oruke.tagloom.core.ai.AgentThreadMessage
 import com.oruke.tagloom.core.ai.AgentTokenMetricsCalculator
+import com.oruke.tagloom.editor.TagloomEditorState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
@@ -45,13 +47,19 @@ import tagloom.app.shared.generated.resources.agent_compaction_manual_title
 import tagloom.app.shared.generated.resources.ic_compact
 
 /**
- * 渲染右对齐的用户提问气泡及其冻结 `@` 引用标签行。
+ * 渲染右对齐的用户提问气泡及其冻结 `@` 引用标签与实时反查的段落/划选预览卡。
  *
  * @param message 用户提问消息对象。
+ * @param editorState 可选编辑器状态（用于实时反查历史段落引用的原文与所在小节位置）。
+ * @param onLocateContextRef 点击预览卡「定位原文」跳转回调。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun UserMessageBubble(message: AgentThreadMessage) {
+internal fun UserMessageBubble(
+    message: AgentThreadMessage,
+    editorState: TagloomEditorState? = null,
+    onLocateContextRef: ((AgentContextRef) -> Unit)? = null,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().testTag("agent-user-msg-${message.id}"),
         horizontalAlignment = Alignment.End,
@@ -66,22 +74,38 @@ internal fun UserMessageBubble(message: AgentThreadMessage) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (message.contextRefs.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        message.contextRefs.forEach { ref ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                shape = MaterialTheme.shapes.extraSmall,
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                Text(
-                                    text = ref.label,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                    val quotedRefs = message.contextRefs.filter(AgentContextRefDisplayResolver::shouldRenderAsPreviewCard)
+                    val chipRefs = message.contextRefs.filterNot(AgentContextRefDisplayResolver::shouldRenderAsPreviewCard)
+                    quotedRefs.forEach { ref ->
+                        val resolved = AgentContextRefDisplayResolver.resolve(ref, editorState)
+                        AgentQuotePreviewCard(
+                            resolved = resolved,
+                            inBubble = true,
+                            onLocate = if (resolved.canLocate && onLocateContextRef != null) {
+                                { onLocateContextRef(ref) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    if (chipRefs.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            chipRefs.forEach { ref ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Text(
+                                        text = ref.label,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

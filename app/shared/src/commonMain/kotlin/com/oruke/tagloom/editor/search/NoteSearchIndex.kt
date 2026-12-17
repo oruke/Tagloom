@@ -52,6 +52,42 @@ internal object NoteSearchIndex {
                     )
                 )
 
+                is CalloutBlockContent -> add(
+                    NoteSearchText(
+                        NoteSearchTarget(NoteSearchField.BODY, block.id),
+                        content.title.plainText,
+                        root,
+                        tabs
+                    )
+                )
+
+                is com.oruke.tagloom.core.model.DiagramBlockContent -> add(
+                    NoteSearchText(
+                        NoteSearchTarget(NoteSearchField.BODY, block.id),
+                        listOf(content.caption.plainText, content.source).filter(String::isNotBlank).joinToString("\n"),
+                        root,
+                        tabs,
+                    )
+                )
+
+                is com.oruke.tagloom.core.model.MathBlockContent -> add(
+                    NoteSearchText(
+                        NoteSearchTarget(NoteSearchField.BODY, block.id),
+                        listOf(content.caption.plainText, content.expression).filter(String::isNotBlank).joinToString("\n"),
+                        root,
+                        tabs,
+                    )
+                )
+
+                is com.oruke.tagloom.core.model.CodeDiffBlockContent -> add(
+                    NoteSearchText(
+                        NoteSearchTarget(NoteSearchField.BODY, block.id),
+                        listOf(content.before, content.after).filter(String::isNotBlank).joinToString("\n"),
+                        root,
+                        tabs,
+                    )
+                )
+
                 else -> block.editableRichText()?.let { text ->
                     add(NoteSearchText(NoteSearchTarget(NoteSearchField.BODY, block.id), text.plainText, root, tabs))
                 }

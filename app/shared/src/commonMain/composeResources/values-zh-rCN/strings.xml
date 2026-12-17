@@ -322,6 +322,36 @@
     <string name="editor_block_command_quote_label">引用</string>
     <string name="editor_block_command_quote_description">突出显示一段引用文字</string>
     <string name="editor_block_command_quote_keywords">quote,引用</string>
+    <string name="editor_block_command_callout_label">提示卡片</string>
+    <string name="editor_block_command_callout_description">带语义色调、标题与嵌套子块的提示框容器</string>
+    <string name="editor_block_command_callout_keywords">callout,tip,info,warning,danger,提示,卡片,警告,注意</string>
+    <string name="editor_block_command_diagram_label">Mermaid 图表</string>
+    <string name="editor_block_command_diagram_description">本地离线渲染流程图、时序图、状态图、类图、ER 图、饼图与导图</string>
+    <string name="editor_block_command_diagram_keywords">diagram,mermaid,flowchart,sequence,er,mindmap,图表,流程图,时序图,架构图</string>
+    <string name="editor_block_command_math_label">数学公式</string>
+    <string name="editor_block_command_math_description">本地离线块级 LaTeX 数学公式渲染</string>
+    <string name="editor_block_command_math_keywords">math,latex,equation,formula,公式,数学</string>
+    <string name="editor_block_command_columns_label">多栏布局</string>
+    <string name="editor_block_command_columns_description">宽屏 2–4 栏并排可调列宽，窄屏自动堆叠</string>
+    <string name="editor_block_command_columns_keywords">columns,column,layout,split,多栏,分栏,并排</string>
+    <string name="editor_block_command_code_diff_label">代码对比</string>
+    <string name="editor_block_command_code_diff_description">配置或代码改造前后红绿高亮对比（宽屏双栏/窄屏单栏）</string>
+    <string name="editor_block_command_code_diff_keywords">diff,code-diff,compare,patch,对比,差异</string>
+    <string name="editor_block_command_image_label">图片附件</string>
+    <string name="editor_block_command_image_description">加密落盘并内联展示图片（支持 Ctrl+V 粘贴截图）</string>
+    <string name="editor_block_command_image_keywords">image,img,photo,picture,图片,截图</string>
+    <string name="editor_block_command_file_label">文件附件</string>
+    <string name="editor_block_command_file_description">加密附加本地文件（单文件上限 20 MB，支持另存为导出）</string>
+    <string name="editor_block_command_file_keywords">file,attachment,pdf,文件,附件</string>
+    <string name="editor_block_command_embed_label">嵌入引用</string>
+    <string name="editor_block_command_embed_description">原位只读嵌入站内另一篇笔记或指定块</string>
+    <string name="editor_block_command_embed_keywords">embed,reference,transclude,嵌入,引用,同步块</string>
+    <string name="editor_callout_tone_info">信息</string>
+    <string name="editor_callout_tone_tip">提示</string>
+    <string name="editor_callout_tone_warning">注意</string>
+    <string name="editor_callout_tone_danger">危险</string>
+    <string name="editor_callout_title_placeholder">提示标题（可选）</string>
+    <string name="editor_callout_add_block">在卡片内添加段落</string>
     <string name="editor_block_command_code_label">代码块</string>
     <string name="editor_block_command_code_description">保留换行和等宽排版</string>
     <string name="editor_block_command_code_keywords">code,代码</string>
@@ -614,4 +644,20 @@
         <item quantity="one">当前标签页包含 %1$d 个内容块</item>
         <item quantity="other">当前标签页包含 %1$d 个内容块</item>
     </plurals>
+
+    <!-- 置顶笔记顶栏与大纲面板的图标提示及本地化文案。 -->
+    <string name="editor_topbar_scroll_to_top">回到顶部</string>
+    <string name="editor_topbar_outline_open">打开大纲目录</string>
+    <string name="editor_topbar_outline_close">收起大纲目录</string>
+    <string name="editor_topbar_outline_empty">当前笔记暂无标题</string>
+    <string name="editor_topbar_export_tooltip">导出笔记（Markdown / HTML / PDF / Word）</string>
+    <string name="editor_outline_title">大纲</string>
+    <string name="editor_outline_collapse_all">全部折叠标题</string>
+    <string name="editor_outline_expand_all">全部展开</string>
+    <string name="editor_outline_pin">钉住大纲面板</string>
+    <string name="editor_outline_unpin">取消钉住大纲</string>
+    <string name="editor_outline_close">关闭大纲面板</string>
+    <string name="editor_outline_fold_section">折叠此章节</string>
+    <string name="editor_outline_unfold_section">展开此章节</string>
+    <string name="editor_ai_policy_tooltip">%1$s · %2$s</string>
 </resources>

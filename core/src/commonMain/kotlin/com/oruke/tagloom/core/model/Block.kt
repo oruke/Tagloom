@@ -38,6 +38,9 @@ object BlockTypes {
     /** 引用段落。 */
     const val QUOTE: String = "quote"
 
+    /** 提示卡片容器（支持语义色调、标题与嵌套子块）。 */
+    const val CALLOUT: String = "callout"
+
     /** 多行代码块。 */
     const val CODE: String = "code"
 
@@ -64,6 +67,21 @@ object BlockTypes {
 
     /** 在 Note 正文中嵌入一个独立 Database 对象。 */
     const val DATABASE: String = "database"
+
+    /** 原生图表块（如 Mermaid 流程图/时序图/架构图）。 */
+    const val DIAGRAM: String = "diagram"
+
+    /** 块级 LaTeX 数学公式。 */
+    const val MATH: String = "math"
+
+    /** 多栏并排布局容器（直接子节点为 2–4 个 column）。 */
+    const val COLUMNS: String = "columns"
+
+    /** 多栏容器下的单个栏目。 */
+    const val COLUMN: String = "column"
+
+    /** 静态代码/配置前后对比块。 */
+    const val CODE_DIFF: String = "code-diff"
 }
 
 /**
@@ -274,6 +292,11 @@ object BlockContentSerializer : KSerializer<BlockContent> {
                 payload = json.encodeToJsonElement(TabBlockContent.serializer(), value).jsonObject,
             )
 
+            is CalloutBlockContent -> typedJson(
+                type = "callout",
+                payload = json.encodeToJsonElement(CalloutBlockContent.serializer(), value).jsonObject,
+            )
+
             is BaseTableBlockContent -> typedJson(
                 type = "base-table",
                 payload = json.encodeToJsonElement(BaseTableBlockContent.serializer(), value).jsonObject,
@@ -282,6 +305,31 @@ object BlockContentSerializer : KSerializer<BlockContent> {
             is DatabaseBlockContent -> typedJson(
                 type = "database",
                 payload = json.encodeToJsonElement(DatabaseBlockContent.serializer(), value).jsonObject,
+            )
+
+            is DiagramBlockContent -> typedJson(
+                type = "diagram",
+                payload = json.encodeToJsonElement(DiagramBlockContent.serializer(), value).jsonObject,
+            )
+
+            is MathBlockContent -> typedJson(
+                type = "math",
+                payload = json.encodeToJsonElement(MathBlockContent.serializer(), value).jsonObject,
+            )
+
+            ColumnsBlockContent -> typedJson(
+                type = "columns",
+                payload = buildJsonObject { },
+            )
+
+            is ColumnBlockContent -> typedJson(
+                type = "column",
+                payload = json.encodeToJsonElement(ColumnBlockContent.serializer(), value).jsonObject,
+            )
+
+            is CodeDiffBlockContent -> typedJson(
+                type = "code-diff",
+                payload = json.encodeToJsonElement(CodeDiffBlockContent.serializer(), value).jsonObject,
             )
 
             is UnknownBlockContent -> value.raw
@@ -315,8 +363,14 @@ object BlockContentSerializer : KSerializer<BlockContent> {
             "note-reference" -> json.decodeFromJsonElement(NoteReferenceBlockContent.serializer(), payload)
             "tabs" -> TabsBlockContent
             "tab" -> json.decodeFromJsonElement(TabBlockContent.serializer(), payload)
+            "callout" -> json.decodeFromJsonElement(CalloutBlockContent.serializer(), payload)
             "base-table" -> json.decodeFromJsonElement(BaseTableBlockContent.serializer(), payload)
             "database" -> json.decodeFromJsonElement(DatabaseBlockContent.serializer(), payload)
+            "diagram" -> json.decodeFromJsonElement(DiagramBlockContent.serializer(), payload)
+            "math" -> json.decodeFromJsonElement(MathBlockContent.serializer(), payload)
+            "columns" -> ColumnsBlockContent
+            "column" -> json.decodeFromJsonElement(ColumnBlockContent.serializer(), payload)
+            "code-diff" -> json.decodeFromJsonElement(CodeDiffBlockContent.serializer(), payload)
             else -> UnknownBlockContent(raw = raw)
         }
     }
@@ -410,8 +464,14 @@ object BlockValidator {
             BlockTypes.NOTE_REFERENCE -> block.content is NoteReferenceBlockContent
             BlockTypes.TABS -> block.content is TabsBlockContent
             BlockTypes.TAB -> block.content is TabBlockContent
+            BlockTypes.CALLOUT -> block.content is CalloutBlockContent
             BlockTypes.BASE_TABLE -> block.content is BaseTableBlockContent
             BlockTypes.DATABASE -> block.content is DatabaseBlockContent
+            BlockTypes.DIAGRAM -> block.content is DiagramBlockContent
+            BlockTypes.MATH -> block.content is MathBlockContent
+            BlockTypes.COLUMNS -> block.content is ColumnsBlockContent
+            BlockTypes.COLUMN -> block.content is ColumnBlockContent
+            BlockTypes.CODE_DIFF -> block.content is CodeDiffBlockContent
             else -> block.content is UnknownBlockContent
         }
 
