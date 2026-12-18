@@ -3,6 +3,7 @@ package com.oruke.tagloom.daemon
 import com.oruke.tagloom.automation.LocalApiHostPolicy
 import com.oruke.tagloom.automation.LocalBytesProtector
 import com.oruke.tagloom.automation.PersistentAgentGrantStore
+import com.oruke.tagloom.workspace.DesktopRuntimeEnvironment
 import com.oruke.tagloom.workspace.defaultTagloomDaemonDirectory
 import com.oruke.tagloom.workspace.protectDesktopDaemonBytes
 import com.oruke.tagloom.workspace.unprotectDesktopDaemonBytes
@@ -85,6 +86,8 @@ data class TagloomDaemonRuntimeInfo(
 class TagloomDaemonConfigStore(
     /** Daemon 本机私有状态目录。 */
     val daemonDir: Path = defaultTagloomDaemonDirectory(),
+    /** 配置文件尚未创建时使用的默认监听端口（正式态 `18742`，开发态 `18743`）。 */
+    private val defaultPort: Int = DesktopRuntimeEnvironment.defaultDaemonPort(),
 ) {
     /** 配置文件路径。 */
     private val configFile: Path = daemonDir.resolve("daemon-config.json")
@@ -111,11 +114,12 @@ class TagloomDaemonConfigStore(
      * @return 当前有效配置对象。
      */
     fun loadConfig(): TagloomDaemonConfig {
-        if (!Files.isRegularFile(configFile)) return TagloomDaemonConfig()
+        val fallback = TagloomDaemonConfig(port = defaultPort)
+        if (!Files.isRegularFile(configFile)) return fallback
         return runCatching {
             val raw = Files.readString(configFile, Charsets.UTF_8)
             sanitizeConfig(json.decodeFromString(TagloomDaemonConfig.serializer(), raw))
-        }.getOrElse { TagloomDaemonConfig() }
+        }.getOrElse { fallback }
     }
 
     /**

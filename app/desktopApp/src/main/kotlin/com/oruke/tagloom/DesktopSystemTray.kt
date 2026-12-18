@@ -28,6 +28,7 @@ internal object DesktopSystemTray {
      * 向操作系统托盘注册 Tagloom 图标，并提供打开主窗口、锁定工作区、仅关窗口保活守护进程与彻底退出菜单。
      *
      * @param window 宿主主窗口，用于菜单和双击动作恢复显示并置前。
+     * @param appName 托盘菜单与悬浮提示中展示的应用名称（正式版为 `Tagloom`，开发态为 `Tagloom [DEV]`）。
      * @param onOpenWindow 恢复主窗口显示时的额外同步回调（例如同步 Compose `visible` 状态）。
      * @param onLockWorkspace 用户点击「锁定工作区」时执行的回调；为空时不显示该项。
      * @param onCloseWindowKeepDaemon 用户点击「关闭窗口（保持后台记忆服务）」时的回调；为空时不显示该项。
@@ -36,6 +37,7 @@ internal object DesktopSystemTray {
      */
     fun install(
         window: ComposeWindow,
+        appName: String = APP_NAME,
         onOpenWindow: () -> Unit = {},
         onLockWorkspace: (() -> Unit)? = null,
         onCloseWindowKeepDaemon: (() -> Unit)? = null,
@@ -49,7 +51,7 @@ internal object DesktopSystemTray {
         }
         val menu = PopupMenu().apply {
             add(
-                MenuItem("打开 $APP_NAME").apply {
+                MenuItem("打开 $appName").apply {
                     addActionListener { showWindow() }
                 },
             )
@@ -74,7 +76,7 @@ internal object DesktopSystemTray {
                 },
             )
         }
-        val trayIcon = TrayIcon(iconImage, "$APP_NAME（记忆中心运行中）", menu).apply {
+        val trayIcon = TrayIcon(iconImage, "$appName（记忆中心运行中）", menu).apply {
             isImageAutoSize = true
             addMouseListener(
                 object : MouseAdapter() {

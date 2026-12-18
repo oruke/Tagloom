@@ -29,12 +29,14 @@ tasks.register<JavaExec>("runDaemon") {
     description = "Runs the headless tagloom-daemon workspace host and Streamable HTTP MCP server."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.oruke.tagloom.daemon.TagloomDaemonMainKt")
-    systemProperty("java.net.useSystemProxies", "true")
 }
 
-// Hot Reload 独立使用 JavaExec 启动，不继承发行包参数，必须在 JDK 初始化前启用代理。
+// 开发态经 Gradle 运行（run / hotRun / runDaemon）统一启用系统代理，并自动注入 dev profile
+// （隔离至 %LOCALAPPDATA%\Tagloom-dev 与 18743 端口），避免与本机正式安装的 MSI 版本冲突。
+// 正式发行包不走 JavaExec，默认保持生产态（%LOCALAPPDATA%\Tagloom 与 18742 端口）。
 tasks.withType<JavaExec>().configureEach {
     systemProperty("java.net.useSystemProxies", "true")
+    systemProperty("tagloom.profile", "dev")
 }
 
 compose.desktop {
@@ -46,14 +48,31 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "com.oruke.tagloom"
+            packageName = "Tagloom"
             packageVersion = "1.0.0"
-            modules("java.desktop", "java.logging", "java.naming", "java.sql", "java.xml")
+            description = "Local-first encrypted note workspace and Agent memory center"
+            vendor = "Tagloom"
+            modules(
+                "java.desktop",
+                "java.logging",
+                "java.naming",
+                "java.sql",
+                "java.xml",
+                "jdk.crypto.ec",
+                "jdk.unsupported",
+            )
 
             // 品牌图标（生成自 brand/logo-05-solid-a.svg，见 brand/README.md）
             val iconsRoot = project.file("desktop-icons")
             windows {
                 iconFile.set(iconsRoot.resolve("icon-windows.ico"))
+                menu = true
+                menuGroup = "Tagloom"
+                shortcut = true
+                perUserInstall = true
+                dirChooser = true
+                // 固定 MSI UpgradeCode，确保后续新版本安装包可以平滑覆盖升级而非并存多份。
+                upgradeUuid = "8d3e4c7a-6b1f-4f29-9c8a-2e5b7a1d4f90"
             }
             linux {
                 iconFile.set(iconsRoot.resolve("icon-linux.png"))

@@ -4,22 +4,25 @@
 
 > 如需把 Tagloom 配置为 Claude Code、Codex、Antigravity、OpenCode 等本机或远程 SSH/局域网 Agent 的统一记忆中心，请一并阅读 [Agent 记忆中心设计文档](./agent-memory-center-design.md)、[接入配置指南](./agent-memory-setup.md) 与通用外部 Skill [tagloom-memory SKILL](./skills/tagloom-memory/SKILL.md)。
 
-## 启动常驻 Daemon
+## 启动常驻 Daemon 与正式版 / 开发态隔离
 
-- 启动桌面应用（`.\gradlew.bat :app:desktopApp:run` 或打包版）会自动发现本机已运行的 `tagloom-daemon`，未运行时按需拉起独立无头守护进程（默认监听 `http://127.0.0.1:18742`，状态与 DPAPI 加密凭据存放于用户私有目录或 `TAGLOOM_DAEMON_HOME`）。
+- **正式安装版**（通过 `.\gradlew.bat :app:desktopApp:packageMsi` 构建的 Windows `.msi` 或各平台发行包）：默认运行在生产态，私有数据目录位于 `%LOCALAPPDATA%\Tagloom\`（macOS/Linux 为 `~/.tagloom/`），Daemon 默认监听 `http://127.0.0.1:18742`，窗口与托盘显示 `Tagloom`。
+- **开发运行态**（通过 `.\gradlew.bat :app:desktopApp:run`、`hotRun` 或 `runDaemon` 启动）：Gradle 自动注入 `-Dtagloom.profile=dev`，全套本机状态（`workspace-access.json`、外观/时间偏好、模型与同步凭据、`daemon/`）自动隔离到 `%LOCALAPPDATA%\Tagloom-dev\`，Daemon 默认监听 `http://127.0.0.1:18743`，窗口与托盘显示 `Tagloom [DEV]`，可与本机已安装的正式版同时双开、互不争抢工作区租约与端口。
 - 也可手动以纯无头模式启动守护进程：
 
 ```powershell
 .\gradlew.bat :app:desktopApp:runDaemon
-# 或传给桌面入口 --daemon 参数（支持 --port <N> 与 --no-auto-unlock）
+# 或传给桌面发行包入口 --daemon 参数（支持 --port <N> 与 --no-auto-unlock）
 ```
 
-如需通过环境变量覆写高级选项（仅用于脚本或测试隔离）：
+如需通过环境变量覆写高级选项（优先级高于 Gradle 默认注入的 `-Dtagloom.profile=dev`）：
 
 | 变量 | 用途 |
 | --- | --- |
-| `TAGLOOM_DAEMON_HOME` | 覆写 Daemon 配置、发现文件与 DPAPI 凭据目录 |
-| `TAGLOOM_DAEMON_PORT` | 覆写 Daemon 监听端口（默认读取配置中的 `18742`） |
+| `TAGLOOM_HOME` | 显式覆写桌面端全套本机私有状态根目录（含工作区登记、偏好、凭据与 `daemon/`） |
+| `TAGLOOM_PROFILE` | 切换隔离 Profile（如 `dev` 映射 `Tagloom-dev` + `18743`；设为 `prod` 切回生产态） |
+| `TAGLOOM_DAEMON_HOME` | 单独覆写 Daemon 配置、发现文件与 DPAPI 凭据目录 |
+| `TAGLOOM_DAEMON_PORT` | 覆写 Daemon 监听端口（默认正式态 `18742`、开发态 `18743`） |
 | `TAGLOOM_API_OWNER_TOKEN` | 显式覆写本机 owner Token（32–1024 字符；未设置时由 Daemon 自动生成并经 DPAPI 保护保存） |
 
 桌面端也可直接在「设置 → 外部接入与常驻守护进程」查看运行状态与 `/mcp` 地址、签发/吊销持久化可撤销 Agent Token、热更新受信任反向代理/Tailscale Host 白名单（`/v1/daemon/` 内部 GUI 通道始终硬限定仅限本机回环 + owner 访问）。

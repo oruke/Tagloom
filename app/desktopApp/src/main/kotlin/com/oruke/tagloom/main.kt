@@ -12,6 +12,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.oruke.tagloom.daemon.DesktopDaemonConnection
 import com.oruke.tagloom.daemon.DesktopDaemonLauncher
 import com.oruke.tagloom.daemon.runTagloomDaemon
+import com.oruke.tagloom.workspace.DesktopRuntimeEnvironment
 import java.awt.Dimension
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
@@ -38,8 +39,9 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(0)
     }
 
-    // 步骤 1：在网络与能力初始化前启用系统代理，并连接（或拉起）本机唯一 tagloom-daemon。
+    // 步骤 1：在网络与能力初始化前启用系统代理，并连接（或拉起）本机对应环境的 tagloom-daemon。
     enableDesktopSystemProxy()
+    val appDisplayName = DesktopRuntimeEnvironment.displayAppName()
     val connection = DesktopDaemonLauncher.ensureRunningAndConnect()
     val capabilities = connection.capabilities
     val exiting = AtomicBoolean(false)
@@ -65,7 +67,7 @@ fun main(args: Array<String>) {
                     closeWindowKeepDaemon()
                 }
             },
-            title = "Tagloom",
+            title = appDisplayName,
             icon = painterResource(Res.drawable.app_logo),
             state = rememberWindowState(width = 1_280.dp, height = 820.dp),
         ) {
@@ -73,6 +75,7 @@ fun main(args: Array<String>) {
                 window.minimumSize = DESKTOP_WINDOW_MIN_SIZE
                 val trayIcon = DesktopSystemTray.install(
                     window = window,
+                    appName = appDisplayName,
                     onOpenWindow = { windowVisible = true },
                     onLockWorkspace = {
                         runBlocking { runCatching { capabilities.workspace.lock() } }

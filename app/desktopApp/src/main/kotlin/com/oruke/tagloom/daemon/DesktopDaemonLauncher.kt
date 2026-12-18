@@ -3,6 +3,7 @@ package com.oruke.tagloom.daemon
 import com.oruke.tagloom.capability.TagloomCapabilities
 import com.oruke.tagloom.filesystem.createWorkspaceFileSystem
 import com.oruke.tagloom.sync.createSyncEngine
+import com.oruke.tagloom.workspace.DesktopRuntimeEnvironment
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -63,9 +64,11 @@ object DesktopDaemonLauncher {
     ): DesktopDaemonConnection = runBlocking {
         val ownerToken = configStore.loadOrCreateOwnerToken()
         val config = configStore.loadConfig()
+        val explicitPortOverride = DesktopRuntimeEnvironment.explicitDaemonPortOverride()
+        val targetPort = explicitPortOverride ?: config.port
 
         // 步骤 1：优先复用已运行的常驻 tagloom-daemon（包括由系统自启或上一次 GUI 留下的后台实例）。
-        val existingUrl = probeExistingDaemonUrl(configStore, config, ownerToken)
+        val existingUrl = probeExistingDaemonUrl(configStore, targetPort, ownerToken)
         if (existingUrl != null) {
             return@runBlocking createConnection(existingUrl, ownerToken, embeddedHost = null)
         }
@@ -75,7 +78,7 @@ object DesktopDaemonLauncher {
         if (spawned) {
             val deadline = System.currentTimeMillis() + STARTUP_WAIT_TIMEOUT_MILLIS
             while (System.currentTimeMillis() < deadline) {
-                val readyUrl = probeExistingDaemonUrl(configStore, config, ownerToken)
+                val readyUrl = probeExistingDaemonUrl(configStore, targetPort, ownerToken)
                 if (readyUrl != null) {
                     return@runBlocking createConnection(readyUrl, ownerToken, embeddedHost = null)
                 }
@@ -84,7 +87,10 @@ object DesktopDaemonLauncher {
         }
 
         // 步骤 3：仅在受限环境无法拉起独立子进程时回退到同进程宿主，依然统一走本机回环 RPC 与 Streamable HTTP MCP。
-        val fallbackHost = TagloomDaemonHost(configStore = configStore)
+        val fallbackHost = TagloomDaemonHost(
+            configStore = configStore,
+            portOverride = explicitPortOverride,
+        )
         fallbackHost.start()
         createConnection(fallbackHost.loopbackBaseUrl, fallbackHost.ownerToken, embeddedHost = fallbackHost)
     }
@@ -93,18 +99,20 @@ object DesktopDaemonLauncher {
      * 探测运行态文件与默认端口上是否存在响应正常的本机 owner Daemon。
      *
      * @param configStore 状态存储。
-     * @param config 当前配置。
+     * @param targetPort 目标探测端口（已融合环境变量覆盖与配置端口）。
      * @param ownerToken 本机 owner Token。
      * @return 探测成功的本机回环根地址；未就绪时为空。
      */
     private suspend fun probeExistingDaemonUrl(
         configStore: TagloomDaemonConfigStore,
-        config: TagloomDaemonConfig,
+        targetPort: Int,
         ownerToken: String,
     ): String? {
         val candidates = buildList {
             configStore.readRuntimeInfo()?.baseUrl?.let(::add)
-            add("http://127.0.0.1:${config.port}")
+            if (targetPort > 0) {
+                add("http://127.0.0.1:$targetPort")
+            }
         }.distinct()
         for (url in candidates) {
             val probeClient = DaemonRpcHttpClient(url, ownerToken)
@@ -118,6 +126,9 @@ object DesktopDaemonLauncher {
     /**
      * 拉起脱离终端 I/O 的独立无头 `tagloom-daemon` 子进程（关闭 GUI 进程后继续存活）。
      *
+     * 显式透传 `TAGLOOM_DAEMON_HOME`、`TAGLOOM_HOME`、`TAGLOOM_PROFILE` 与 `TAGLOOM_DAEMON_PORT`，
+     * 确保以 Gradle `-Dtagloom.profile=dev` 启动的开发态 GUI 拉起的独立子进程严格隔离在同一开发环境中。
+     *
      * @param daemonDir Daemon 状态目录，用于透传 `TAGLOOM_DAEMON_HOME` 与丢弃子进程阻塞输出。
      * @return 子进程是否成功启动。
      */
@@ -129,6 +140,15 @@ object DesktopDaemonLauncher {
             ProcessBuilder(command)
                 .apply {
                     environment()["TAGLOOM_DAEMON_HOME"] = daemonDir.toAbsolutePath().toString()
+                    DesktopRuntimeEnvironment.explicitHomeOverride()?.let { home ->
+                        environment()[DesktopRuntimeEnvironment.ENV_HOME] = home
+                    }
+                    DesktopRuntimeEnvironment.activeProfile()?.let { profile ->
+                        environment()[DesktopRuntimeEnvironment.ENV_PROFILE] = profile
+                    }
+                    DesktopRuntimeEnvironment.explicitDaemonPortOverride()?.let { port ->
+                        environment()[DesktopRuntimeEnvironment.ENV_DAEMON_PORT] = port.toString()
+                    }
                     redirectInput(ProcessBuilder.Redirect.from(File(nullDevicePath())))
                     redirectErrorStream(true)
                     redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))

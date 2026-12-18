@@ -21,6 +21,7 @@ fun createDesktopWorkspaceGateway(
     registryFile: Path = DesktopWorkspaceAccessPaths.defaultRegistryFile(),
 ): DesktopWorkspaceGateway {
     val cryptoProvider = LibsodiumCryptoProvider()
+    val normalizedParent = registryFile.toAbsolutePath().normalize().parent
     return DesktopWorkspaceGateway(
         manager = DesktopWorkspaceManager(cryptoProvider = cryptoProvider),
         localAccessService = DesktopWorkspaceLocalAccessService(
@@ -29,6 +30,7 @@ fun createDesktopWorkspaceGateway(
                 cryptoProvider = cryptoProvider,
             ),
         ),
+        recoveryAccessDirectory = normalizedParent.resolve("server-recovery"),
     )
 }
 

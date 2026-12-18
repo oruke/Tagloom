@@ -1,6 +1,7 @@
 package com.oruke.tagloom.daemon
 
 import com.oruke.tagloom.enableDesktopSystemProxy
+import com.oruke.tagloom.workspace.DesktopRuntimeEnvironment
 import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
@@ -48,8 +49,9 @@ fun runTagloomDaemon(args: Array<String>) {
 
     runBlocking { host.start() }
     val status = host.daemonStatus()
+    val profile = DesktopRuntimeEnvironment.activeProfile() ?: "prod"
     println(
-        "tagloom-daemon started pid=${status.pid} url=${status.baseUrl} " +
+        "tagloom-daemon started profile=$profile pid=${status.pid} url=${status.baseUrl} " +
             "mcp=${status.streamableMcpUrl} unlocked=${status.workspaceUnlocked}",
     )
 
@@ -79,7 +81,7 @@ private data class DaemonCliOptions(
  * @return 解析后的选项结构。
  */
 private fun parseDaemonCliArgs(args: Array<String>): DaemonCliOptions {
-    var portOverride: Int? = System.getenv("TAGLOOM_DAEMON_PORT")?.trim()?.toIntOrNull()
+    var portOverride: Int? = DesktopRuntimeEnvironment.explicitDaemonPortOverride()
     var autoUnlock = true
     var index = 0
     while (index < args.size) {
