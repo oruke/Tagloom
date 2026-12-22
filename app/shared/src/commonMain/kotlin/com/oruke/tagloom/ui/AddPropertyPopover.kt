@@ -1,16 +1,24 @@
 package com.oruke.tagloom.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,18 +29,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.PropertyOptionInputMode
 import com.oruke.tagloom.core.model.PropertyTypes
+import com.oruke.tagloom.core.model.SemanticColorTokens
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.PropertyOptionDraft
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.buildPropertyDefinitionDraft
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
@@ -44,6 +57,7 @@ import tagloom.app.shared.generated.resources.*
  * @param effectivePropertyIds 已由类型或笔记绑定引入的属性 ID。
  * @param onCreateProperty 持久化新属性并绑定目标。
  * @param onAttachExisting 复用既有属性并绑定目标。
+ * @param compactTrigger 是否使用嵌入属性卡片头栏的紧凑轻触发器。
  */
 @Composable
 internal fun AddPropertyPopover(
@@ -52,6 +66,7 @@ internal fun AddPropertyPopover(
     effectivePropertyIds: Set<PropertyId>,
     onCreateProperty: (PropertyDefinition, PropertyDefinitionDestination) -> Unit,
     onAttachExisting: (PropertyDefinition, PropertyDefinitionDestination) -> Unit,
+    compactTrigger: Boolean = false,
 ) {
     var expanded by remember(document.id) { mutableStateOf(false) }
     var step by remember(document.id) { mutableStateOf(AddPropertyStep.SEARCH) }
@@ -96,13 +111,83 @@ internal fun AddPropertyPopover(
         reset()
     }
 
+    val triggerInteraction = remember(document.id) { MutableInteractionSource() }
+    val triggerHovered by triggerInteraction.collectIsHoveredAsState()
+    val triggerBg by animateFlatInteractiveSurfaceColor(
+        hovered = triggerHovered || expanded,
+        onChromeContainer = compactTrigger,
+        restingColor = if (compactTrigger) {
+            androidx.compose.ui.graphics.Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+    )
+    val triggerForeground = if (triggerHovered || expanded) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Box {
-        Text(
-            text = stringResource(Res.string.editor_property_add),
-            modifier = Modifier.clickable { expanded = true }.padding(vertical = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (compactTrigger) {
+            Row(
+                modifier = Modifier
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
+                    .background(triggerBg)
+                    .hoverable(triggerInteraction)
+                    .tagloomHandPointer()
+                    .clickable(role = Role.Button) { expanded = true }
+                    .padding(horizontal = 7.dp)
+                    .testTag("add-property-trigger"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_plus),
+                    contentDescription = null,
+                    modifier = Modifier.size(11.dp),
+                    tint = triggerForeground,
+                )
+                Text(
+                    text = stringResource(Res.string.editor_property_add),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = triggerForeground,
+                )
+            }
+        } else {
+            Surface(
+                modifier = Modifier
+                    .height(28.dp)
+                    .hoverable(triggerInteraction)
+                    .tagloomHandPointer()
+                    .clickable(role = Role.Button) { expanded = true }
+                    .testTag("add-property-trigger"),
+                color = triggerBg,
+                contentColor = triggerForeground,
+                shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+                border = BorderStroke(
+                    TagloomSurfaceTokens.HairlineBorderWidth,
+                    if (triggerHovered || expanded) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_plus),
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = stringResource(Res.string.editor_property_add),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
         TagloomDropdownMenu(
             expanded = expanded,
             onDismissRequest = ::dismiss,
@@ -519,10 +604,17 @@ private fun String.isOptionType(): Boolean = this == PropertyTypes.SELECT || thi
  *
  * @return 去除空值且保留输入顺序的选项草稿。
  */
-private fun String.toOptionDrafts(): List<PropertyOptionDraft> = split(',', '，', '\n')
-    .map(String::trim)
-    .filter(String::isNotEmpty)
-    .map { label -> PropertyOptionDraft(id = null, label = label) }
+private fun String.toOptionDrafts(): List<PropertyOptionDraft> {
+    val assignedColors = mutableListOf<String>()
+    return split(',', '，', '\n')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .map { label ->
+            val color = SemanticColorTokens.nextAutoColorToken(assignedColors)
+            assignedColors += color
+            PropertyOptionDraft(id = null, label = label, colorToken = color)
+        }
+}
 
 /**
  * 把「父级 / 子级 / 叶子」路径文本展开为去重且保留父子关系的级联选项草稿列表。
@@ -531,6 +623,7 @@ private fun String.toOptionDrafts(): List<PropertyOptionDraft> = split(',', '，
  */
 private fun String.toCascaderOptionDrafts(): List<PropertyOptionDraft> {
     val result = mutableListOf<PropertyOptionDraft>()
+    val assignedColors = mutableListOf<String>()
     val keyToDraftId = linkedMapOf<Pair<String?, String>, String>()
     var sequence = 0
     split(',', '，', '\n')
@@ -545,9 +638,12 @@ private fun String.toCascaderOptionDrafts(): List<PropertyOptionDraft> {
                     val key = parentDraftId to segment.lowercase()
                     val draftId = keyToDraftId.getOrPut(key) {
                         val allocated = "cascader-draft-${sequence++}"
+                        val color = SemanticColorTokens.nextAutoColorToken(assignedColors)
+                        assignedColors += color
                         result += PropertyOptionDraft(
                             id = null,
                             label = segment,
+                            colorToken = color,
                             parentOptionId = parentDraftId,
                             draftId = allocated,
                         )

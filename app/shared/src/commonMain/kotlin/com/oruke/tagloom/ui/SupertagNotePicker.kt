@@ -147,17 +147,33 @@ private fun SupertagPickerContent(
             contentPadding = PaddingValues(horizontal = 12.dp)
         ) {
             itemsIndexed(matches, key = { _, tag -> tag.id.value }) { index, tag ->
+                val hasColor = TagloomColorPalette.swatchFor(tag.colorToken) != null
+                val tagColors = resolveTagloomChipColors(tag.colorToken)
                 Surface(
                     color = if (index == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.medium,
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { onSelect(tag) }.padding(12.dp)
+                        Modifier.fillMaxWidth()
+                            .tagloomHandPointer()
+                            .clickable(role = Role.Button) { onSelect(tag) }
+                            .padding(12.dp)
                             .testTag("supertag-picker-item-${tag.id.value}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        SupertagIcon(tag.iconKey)
+                        if (tag.iconKey != null) {
+                            SupertagIcon(
+                                key = tag.iconKey,
+                                tint = if (hasColor) tagColors.content else MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (hasColor) {
+                            Surface(
+                                modifier = Modifier.size(10.dp),
+                                color = tagColors.dot,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            ) {}
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(tag.name, style = MaterialTheme.typography.titleSmall)
                             Text(

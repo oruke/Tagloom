@@ -79,9 +79,9 @@ internal fun CodeDiffBlockEditor(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("code-diff-block-${block.id.value}"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, tagloomPanelBorderColor()),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val canSplit = maxWidth >= 640.dp
@@ -91,7 +91,7 @@ internal fun CodeDiffBlockEditor(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .background(tagloomPanelContainerColor())
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

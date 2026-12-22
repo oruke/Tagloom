@@ -1,8 +1,15 @@
 package com.oruke.tagloom.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -22,19 +28,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +58,7 @@ import com.oruke.tagloom.editor.resolveNoteAiAccessPolicy
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceStorageMode
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
@@ -93,8 +105,8 @@ internal fun WorkspaceSidebar(
         Column(Modifier.fillMaxHeight()) {
             WorkspaceIdentity()
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SidebarSearchField(state, searchFocusRequester)
                 SidebarQuickActionsRow(
@@ -105,87 +117,56 @@ internal fun WorkspaceSidebar(
                         scope.launch { agentController?.startNewThread(incognito = false, openFullScreen = true) }
                     },
                 )
-                if (onOpenAllNotes != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAllNotes).testTag("all-notes-navigation"),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (allNotesSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_database_grid), null, Modifier.size(16.dp))
-                            Text(
-                                stringResource(Res.string.agent_sidebar_all_notes_db),
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                nonSystemNoteCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                if (onOpenMemoryCenter != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenMemoryCenter).testTag("memory-center-navigation"),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (memoryCenterSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_sparkle), null, Modifier.size(16.dp))
-                            Text(
-                                stringResource(Res.string.memory_center_title),
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                activeMemoryCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                if (onOpenLinks != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenLinks).testTag("link-navigation"),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (linksSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(painterResource(Res.drawable.ic_link), null, Modifier.size(16.dp))
-                            Text(stringResource(Res.string.link_library), style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSupertags).testTag("supertag-navigation"),
-                    shape = MaterialTheme.shapes.small,
-                    color = if (supertagsSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_supertag), null, Modifier.size(16.dp))
-                        Text(stringResource(Res.string.supertag_library), style = MaterialTheme.typography.labelLarge)
+                    if (onOpenAllNotes != null) {
+                        SidebarPrimaryNavItem(
+                            icon = Res.drawable.ic_database_grid,
+                            label = stringResource(Res.string.agent_sidebar_all_notes_db),
+                            count = nonSystemNoteCount,
+                            selected = allNotesSelected,
+                            testTag = "all-notes-navigation",
+                            onClick = onOpenAllNotes,
+                        )
                     }
+                    if (onOpenMemoryCenter != null) {
+                        SidebarPrimaryNavItem(
+                            icon = Res.drawable.ic_sparkle,
+                            label = stringResource(Res.string.memory_center_title),
+                            count = activeMemoryCount,
+                            selected = memoryCenterSelected,
+                            testTag = "memory-center-navigation",
+                            onClick = onOpenMemoryCenter,
+                        )
+                    }
+                    if (onOpenLinks != null) {
+                        SidebarPrimaryNavItem(
+                            icon = Res.drawable.ic_link,
+                            label = stringResource(Res.string.link_library),
+                            count = null,
+                            selected = linksSelected,
+                            testTag = "link-navigation",
+                            onClick = onOpenLinks,
+                        )
+                    }
+                    SidebarPrimaryNavItem(
+                        icon = Res.drawable.ic_supertag,
+                        label = stringResource(Res.string.supertag_library),
+                        count = null,
+                        selected = supertagsSelected,
+                        testTag = "supertag-navigation",
+                        onClick = onOpenSupertags,
+                    )
                 }
             }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                thickness = TagloomSurfaceTokens.HairlineBorderWidth,
+                color = tagloomSubtleDividerColor(),
+            )
 
             val topThreads = if (agentController?.available == true) agentController.recentTopThreads else emptyList()
             val displayedNotes = agentController?.recentTopNotes
@@ -193,43 +174,36 @@ internal fun WorkspaceSidebar(
 
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (agentController?.available == true) {
                     item(key = "recent-threads-header") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 stringResource(Res.string.agent_sidebar_recent_threads),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.weight(1f))
-                            IconButton(
+                            SidebarSectionIconAction(
+                                icon = Res.drawable.ic_incognito,
+                                description = stringResource(Res.string.agent_sidebar_incognito_thread),
+                                testTag = "sidebar-new-incognito-thread",
                                 onClick = {
                                     onDismissSpecialPages()
                                     scope.launch { agentController.startNewThread(incognito = true, openFullScreen = true) }
                                 },
-                                modifier = Modifier.size(24.dp).testTag("sidebar-new-incognito-thread"),
-                            ) {
-                                Icon(
-                                    painter = painterResource(Res.drawable.ic_incognito),
-                                    contentDescription = stringResource(Res.string.agent_sidebar_incognito_thread),
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = stringResource(Res.string.agent_sidebar_view_all),
-                                modifier = Modifier
-                                    .clickable { agentController.historyDialogOpen = true }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    .testTag("sidebar-all-threads"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            SidebarSectionTextAction(
+                                label = stringResource(Res.string.agent_sidebar_view_all),
+                                testTag = "sidebar-all-threads",
+                                onClick = { agentController.historyDialogOpen = true },
                             )
                         }
                     }
@@ -238,7 +212,7 @@ internal fun WorkspaceSidebar(
                         item(key = "empty-threads") {
                             Text(
                                 stringResource(Res.string.agent_sidebar_empty_threads),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -261,7 +235,7 @@ internal fun WorkspaceSidebar(
 
                 item(key = "recent-notes-header") {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 10.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -269,19 +243,16 @@ internal fun WorkspaceSidebar(
                                 if (agentController != null) Res.string.agent_sidebar_recent_notes
                                 else Res.string.editor_sidebar_all_notes,
                             ),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.weight(1f))
                         if (onOpenAllNotes != null) {
-                            Text(
-                                text = stringResource(Res.string.agent_sidebar_view_all),
-                                modifier = Modifier
-                                    .clickable(onClick = onOpenAllNotes)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    .testTag("sidebar-all-notes-more"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                            SidebarSectionTextAction(
+                                label = stringResource(Res.string.agent_sidebar_view_all),
+                                testTag = "sidebar-all-notes-more",
+                                onClick = onOpenAllNotes,
                             )
                         } else {
                             Text(
@@ -309,7 +280,7 @@ internal fun WorkspaceSidebar(
                         Text(
                             if (state.filterText.isBlank()) stringResource(Res.string.editor_sidebar_empty_notes)
                             else stringResource(Res.string.editor_sidebar_no_matching_notes),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -329,20 +300,147 @@ internal fun WorkspaceSidebar(
     }
 }
 
+/**
+ * 渲染侧边栏顶部主功能导航条目（带左侧选中强调条、悬停柔光底与可选右侧数量徽标）。
+ *
+ * @param icon 矢量图标资源。
+ * @param label 功能名称。
+ * @param count 可选右侧计数。
+ * @param selected 当前是否选中。
+ * @param testTag 自动化测试定位标识。
+ * @param onClick 点击回调。
+ */
+@Composable
+private fun SidebarPrimaryNavItem(
+    icon: DrawableResource,
+    label: String,
+    count: Int?,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    SidebarNavRow(
+        selected = selected,
+        onClick = onClick,
+        height = 33.dp,
+        modifier = Modifier.testTag(testTag),
+    ) { hovered, isSelected ->
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = when {
+                isSelected -> MaterialTheme.colorScheme.primary
+                hovered -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (count != null) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 渲染分组标题行右侧的紧凑矢量图标动作（如无痕新会话）。
+ *
+ * @param icon 图标资源。
+ * @param description 无障碍说明。
+ * @param testTag 自动化测试标签。
+ * @param onClick 点击回调。
+ */
+@Composable
+private fun SidebarSectionIconAction(
+    icon: DrawableResource,
+    description: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateFlatInteractiveSurfaceColor(hovered = hovered, onChromeContainer = true)
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .hoverable(interaction)
+            .tagloomHandPointer()
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier.size(13.dp),
+            tint = if (hovered) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 渲染分组标题行右侧的「全部」轻交互链接。
+ *
+ * @param label 文案。
+ * @param testTag 自动化测试标签。
+ * @param onClick 点击回调。
+ */
+@Composable
+private fun SidebarSectionTextAction(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateFlatInteractiveSurfaceColor(hovered = hovered, onChromeContainer = true)
+    Text(
+        text = label,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .hoverable(interaction)
+            .tagloomHandPointer()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag(testTag),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
 /** 渲染工作区品牌身份行，使用统一品牌 Logo 图标与克制层级标题。 */
 @Composable
 private fun WorkspaceIdentity() {
     Row(
-        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Image(
             painter = painterResource(Res.drawable.app_logo),
             contentDescription = stringResource(Res.string.workspace_app_name),
-            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)),
+            modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             Text(
                 text = stringResource(Res.string.workspace_app_name),
                 style = MaterialTheme.typography.titleSmall,
@@ -358,24 +456,44 @@ private fun WorkspaceIdentity() {
     }
 }
 
-/** 渲染支持 Ctrl+K 聚焦的笔记搜索过滤框。 */
+/** 渲染支持 Ctrl+K 聚焦的笔记搜索过滤框，带悬停与聚焦描边反馈。 */
 @Composable
 private fun SidebarSearchField(state: TagloomEditorState, focusRequester: FocusRequester) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+            hovered -> MaterialTheme.colorScheme.outline
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(TagloomSurfaceTokens.INTERACTION_ANIMATION_MS),
+        label = "sidebarSearchBorder",
+    )
     Surface(
+        modifier = Modifier.hoverable(interaction),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+        border = BorderStroke(
+            width = if (focused) 1.25.dp else TagloomSurfaceTokens.HairlineBorderWidth,
+            color = borderColor,
+        ),
     ) {
         BasicTextField(
             value = state.filterText,
             onValueChange = { value -> state.filterText = value },
-            modifier = Modifier.fillMaxWidth().height(34.dp).focusRequester(focusRequester),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             decorationBox = { innerTextField ->
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -383,7 +501,7 @@ private fun SidebarSearchField(state: TagloomEditorState, focusRequester: FocusR
                         painter = painterResource(Res.drawable.ic_search),
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Box(Modifier.weight(1f)) {
                         if (state.filterText.isBlank()) {
@@ -412,22 +530,45 @@ private fun SidebarSearchField(state: TagloomEditorState, focusRequester: FocusR
     }
 }
 
-/** 渲染左栏顶部 `[+ 新建笔记]` 与 `[✦ 新会话]` 并排快捷按钮组（预览无 Agent 网关时降级为单按钮）。 */
+/** 渲染左栏顶部 `[+ 新建笔记]` 与 `[✦ 新会话]` 并排快捷按钮组（带顺滑悬停/按压态与手型光标）。 */
 @Composable
 private fun SidebarQuickActionsRow(
     hasAgentHarness: Boolean,
     onCreateNote: () -> Unit,
     onCreateThread: () -> Unit,
 ) {
+    val noteInteraction = remember { MutableInteractionSource() }
+    val noteHovered by noteInteraction.collectIsHoveredAsState()
+    val notePressed by noteInteraction.collectIsPressedAsState()
+    val noteBg by animateColorAsState(
+        targetValue = when {
+            notePressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
+            noteHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(TagloomSurfaceTokens.INTERACTION_ANIMATION_MS),
+        label = "sidebarNewNoteBg",
+    )
+
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(
-            modifier = Modifier.weight(1f).clickable(onClick = onCreateNote).testTag("sidebar-new-note"),
-            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .weight(1f)
+                .hoverable(noteInteraction)
+                .tagloomHandPointer()
+                .clickable(
+                    interactionSource = noteInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onCreateNote,
+                )
+                .testTag("sidebar-new-note"),
+            color = noteBg,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
         ) {
             Row(
-                modifier = Modifier.height(32.dp).padding(horizontal = 10.dp),
+                modifier = Modifier.height(31.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -441,19 +582,45 @@ private fun SidebarQuickActionsRow(
             }
         }
         if (hasAgentHarness) {
+            val threadInteraction = remember { MutableInteractionSource() }
+            val threadHovered by threadInteraction.collectIsHoveredAsState()
+            val threadPressed by threadInteraction.collectIsPressedAsState()
+            val threadBg by animateFlatInteractiveSurfaceColor(
+                hovered = threadHovered,
+                pressed = threadPressed,
+                restingColor = MaterialTheme.colorScheme.surface,
+            )
             Surface(
-                modifier = Modifier.weight(1f).clickable(onClick = onCreateThread).testTag("sidebar-new-thread"),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .weight(1f)
+                    .hoverable(threadInteraction)
+                    .tagloomHandPointer()
+                    .clickable(
+                        interactionSource = threadInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onCreateThread,
+                    )
+                    .testTag("sidebar-new-thread"),
+                color = threadBg,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+                border = BorderStroke(
+                    TagloomSurfaceTokens.HairlineBorderWidth,
+                    if (threadHovered) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+                ),
             ) {
                 Row(
-                    modifier = Modifier.height(32.dp).padding(horizontal = 10.dp),
+                    modifier = Modifier.height(31.dp).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(painterResource(Res.drawable.ic_sparkle), null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        painterResource(Res.drawable.ic_sparkle),
+                        null,
+                        Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                     Text(
                         stringResource(Res.string.agent_sidebar_new_thread),
                         style = MaterialTheme.typography.labelMedium,
@@ -473,64 +640,57 @@ private fun SidebarThreadItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("sidebar-thread-${entry.id.value}"),
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.small,
-    ) {
-        Row(
-            modifier = Modifier.height(30.dp).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                painter = painterResource(if (entry.incognito) Res.drawable.ic_incognito else Res.drawable.ic_sparkle),
-                contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = if (entry.incognito) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = entry.thread.title,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            )
-        }
+    SidebarNavRow(
+        selected = selected,
+        onClick = onClick,
+        height = 30.dp,
+        modifier = Modifier.testTag("sidebar-thread-${entry.id.value}"),
+    ) { _, isSelected ->
+        Icon(
+            painter = painterResource(if (entry.incognito) Res.drawable.ic_incognito else Res.drawable.ic_sparkle),
+            contentDescription = null,
+            modifier = Modifier.size(13.dp),
+            tint = if (entry.incognito) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = entry.thread.title,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
 /** 渲染「最近笔记 Top 5」中的单篇笔记导航行及非默认 AI 访问策略徽章。 */
 @Composable
-private fun SidebarDocumentItem(state: TagloomEditorState, document: EditorDocument, selected: Boolean, onClick: () -> Unit) {
+private fun SidebarDocumentItem(
+    state: TagloomEditorState,
+    document: EditorDocument,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     val policy = state.resolveNoteAiAccessPolicy(document.note).effectivePolicy
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("sidebar-note-${document.id.value}"),
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.small,
-    ) {
-        Row(
-            modifier = Modifier.height(32.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = document.note.title.ifBlank { stringResource(Res.string.editor_sidebar_untitled_note) },
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            AiAccessPolicyBadge(policy = policy, showAllow = false)
-            if (document.dirty) {
-                Surface(Modifier.size(6.dp), color = MaterialTheme.colorScheme.primary, shape = CircleShape) {}
-            }
+    SidebarNavRow(
+        selected = selected,
+        onClick = onClick,
+        height = 31.dp,
+        modifier = Modifier.testTag("sidebar-note-${document.id.value}"),
+    ) { _, isSelected ->
+        Text(
+            text = document.note.title.ifBlank { stringResource(Res.string.editor_sidebar_untitled_note) },
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        )
+        AiAccessPolicyBadge(policy = policy, showAllow = false)
+        if (document.dirty) {
+            Surface(Modifier.size(6.dp), color = MaterialTheme.colorScheme.primary, shape = CircleShape) {}
         }
     }
 }
@@ -538,9 +698,9 @@ private fun SidebarDocumentItem(state: TagloomEditorState, document: EditorDocum
 /** 渲染底部当前设备工作区解锁状态与存储模式。 */
 @Composable
 private fun SidebarSessionStatus(mode: WorkspaceStorageMode) {
-    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+    HorizontalDivider(thickness = TagloomSurfaceTokens.HairlineBorderWidth, color = tagloomSubtleDividerColor())
     Row(
-        modifier = Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

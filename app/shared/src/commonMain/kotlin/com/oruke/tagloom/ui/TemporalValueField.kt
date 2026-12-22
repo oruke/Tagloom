@@ -220,17 +220,18 @@ internal fun TemporalValueField(
     val accessibleSummary = remember(draft, kind, dateOrder, dateSeparator, twelveHourCycle, amLabel, pmLabel) {
         buildSegmentedSummaryText(segments, draft, dateSeparator, twelveHourCycle, amLabel, pmLabel)
     }
+    val compactSnug = variant == PropertyFieldVariant.METADATA_ROW
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.then(if (compactSnug) Modifier else Modifier.fillMaxWidth())) {
+        Column(modifier = if (compactSnug) Modifier else Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .then(if (compactSnug) Modifier else Modifier.fillMaxWidth())
+                    .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
                     .background(
                         when {
-                            focused || pickerOpen -> MaterialTheme.colorScheme.surfaceContainerLow
-                            rowHovered && editable -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
+                            focused || pickerOpen -> MaterialTheme.colorScheme.surface
+                            rowHovered && editable -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
                             else -> Color.Transparent
                         },
                     )
@@ -241,7 +242,7 @@ internal fun TemporalValueField(
                             focused || pickerOpen -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
                             else -> Color.Transparent
                         },
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
                     )
                     .hoverable(rowInteraction)
                     .focusRequester(focusRequester)
@@ -432,18 +433,19 @@ internal fun TemporalValueField(
                     .padding(
                         start = if (focused || pickerOpen || variant == PropertyFieldVariant.TABLE_CELL) 4.dp else 0.dp,
                         end = 2.dp,
-                        top = if (variant == PropertyFieldVariant.TABLE_CELL) 2.dp else 3.dp,
-                        bottom = if (variant == PropertyFieldVariant.TABLE_CELL) 2.dp else 3.dp,
+                        top = if (variant == PropertyFieldVariant.TABLE_CELL) 2.dp else 2.5.dp,
+                        bottom = if (variant == PropertyFieldVariant.TABLE_CELL) 2.dp else 2.5.dp,
                     )
                     .semantics { contentDescription = accessibleSummary }
                     .testTag("temporal-field-$kindTag"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactSnug) 4.dp else 1.dp),
             ) {
-                // 左侧行内分段区（点击空白聚焦首个分段，点击任意分段直接整块高亮选中）
+                // 左侧行内分段区（METADATA_ROW 模式下紧凑包裹避免日历图标飘到右侧相邻列；表格与表单模式下占满剩余宽度）
                 Row(
                     modifier = Modifier
-                        .weight(1f)
+                        .then(if (compactSnug) Modifier else Modifier.weight(1f))
+                        .tagloomHandPointer(editable)
                         .clickable(
                             enabled = editable,
                             interactionSource = remember { MutableInteractionSource() },
@@ -541,34 +543,11 @@ internal fun TemporalValueField(
                     }
                 }
 
-                // 悬停或聚焦且存在已填分段时，提供一键清空整项的 × 按钮
-                if (editable && hasAnyValue && (rowHovered || focused) && variant != PropertyFieldVariant.TABLE_CELL) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(role = Role.Button) {
-                                draft = TemporalSegmentDraft()
-                                error = null
-                                if (value.isNotBlank()) onCommit("")
-                            }
-                            .testTag("temporal-inline-clear-$kindTag"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.ic_close),
-                            contentDescription = stringResource(Res.string.editor_action_clear),
-                            modifier = Modifier.size(12.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                // 右侧独立日历 / 时钟图标按钮：仅点击此图标呼出纯可视化选择器
+                // 右侧独立日历 / 时钟图标按钮：保持固定坐标不被悬停清空按钮顶跑（零布局抖动），仅点击此图标呼出纯可视化选择器
                 if (editable) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(
                                 when {
@@ -578,6 +557,7 @@ internal fun TemporalValueField(
                                 },
                             )
                             .hoverable(iconInteraction)
+                            .tagloomHandPointer()
                             .clickable(role = Role.Button) {
                                 error = null
                                 pickerOpen = true
@@ -595,6 +575,30 @@ internal fun TemporalValueField(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
+                        )
+                    }
+                }
+
+                // 悬停或聚焦且存在已填分段时，在日历/时钟图标右侧浮现一键清空 × 按钮，确保左侧图标坐标纹丝不动
+                if (editable && hasAnyValue && (rowHovered || focused) && variant != PropertyFieldVariant.TABLE_CELL) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .tagloomHandPointer()
+                            .clickable(role = Role.Button) {
+                                draft = TemporalSegmentDraft()
+                                error = null
+                                if (value.isNotBlank()) onCommit("")
+                            }
+                            .testTag("temporal-inline-clear-$kindTag"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_close),
+                            contentDescription = stringResource(Res.string.editor_action_clear),
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

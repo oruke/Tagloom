@@ -42,15 +42,23 @@ internal val supertagIcons = listOf(
 
 /**
  * 只显示用户保存的图标，空值和未知键不自动分配语义图案。
+ *
  * @param key 加密 schema 中的显式图标键。
  * @param modifier 图标布局和大小。
+ * @param tint 图标着色；默认沿用主题主色，支持透传超级标签自定义主题色。
  */
 @Composable
-internal fun SupertagIcon(key: String?, modifier: Modifier = Modifier.size(22.dp)) {
+internal fun SupertagIcon(
+    key: String?,
+    modifier: Modifier = Modifier.size(22.dp),
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+) {
     supertagIcons.firstOrNull { it.key == key }?.let { choice ->
         Icon(
-            painterResource(choice.drawable), contentDescription = null, modifier = modifier,
-            tint = MaterialTheme.colorScheme.primary
+            painterResource(choice.drawable),
+            contentDescription = null,
+            modifier = modifier,
+            tint = tint,
         )
     }
 }

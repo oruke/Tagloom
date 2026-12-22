@@ -84,15 +84,15 @@ internal fun DiagramBlockEditor(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("diagram-block-${block.id.value}"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, tagloomPanelBorderColor()),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .background(tagloomPanelContainerColor())
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -123,8 +123,8 @@ internal fun WorkspaceDualFormStage(
             .coerceAtLeast(WorkspacePaneWidthCalculator.MIN_COMPANION_DP),
     )
 
-    Box(navigationModifier) {
-        Row(Modifier.fillMaxSize()) {
+    Box(navigationModifier.background(MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             if (showPersistentSidebar) {
                 sidebarContent(Modifier.width(sidebarWidthDp.dp)) {}
                 WorkspaceResizableDivider(
@@ -136,6 +136,8 @@ internal fun WorkspaceDualFormStage(
                     onWidthPreview = appearance::previewSidebarWidth,
                     onWidthCommit = { width -> layoutScope.launch { appearance.saveSidebarWidth(width) } },
                     onResetDefault = { layoutScope.launch { appearance.saveSidebarWidth(null) } },
+                    leadingSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    trailingSurfaceColor = MaterialTheme.colorScheme.surface,
                 )
             }
 
@@ -229,6 +231,8 @@ internal fun WorkspaceDualFormStage(
                     onWidthPreview = appearance::previewCompanionWidth,
                     onWidthCommit = { width -> layoutScope.launch { appearance.saveCompanionWidth(width) } },
                     onResetDefault = { layoutScope.launch { appearance.saveCompanionWidth(null) } },
+                    leadingSurfaceColor = MaterialTheme.colorScheme.surface,
+                    trailingSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 )
                 AgentCompanionPane(
                     controller = agentController,

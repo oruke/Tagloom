@@ -1,6 +1,10 @@
 package com.oruke.tagloom.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +85,7 @@ internal fun AgentCompanionPane(
 
     Surface(
         modifier = modifier.fillMaxHeight().testTag("agent-companion-pane"),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -88,8 +94,18 @@ internal fun AgentCompanionPane(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(Modifier.weight(1f)) {
+                    val selectorInteraction = remember { MutableInteractionSource() }
+                    val selectorHovered by selectorInteraction.collectIsHoveredAsState()
+                    val selectorBg by animateFlatInteractiveSurfaceColor(
+                        hovered = selectorHovered || threadMenuOpen,
+                        onChromeContainer = true,
+                    )
                     Row(
                         modifier = Modifier
+                            .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
+                            .background(selectorBg)
+                            .hoverable(selectorInteraction)
+                            .tagloomHandPointer()
                             .clickable { threadMenuOpen = true }
                             .padding(horizontal = 6.dp, vertical = 5.dp)
                             .testTag("agent-companion-thread-selector"),

@@ -99,7 +99,7 @@ internal fun PageHeader(
             state.newNoteTitleFocusId = null
         }
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
         LocalWorkspaceAgentHarness.current?.let { agentController ->
             val banner = agentController.saveOrganizeBanner
             if (banner != null && banner.proposal.noteId == document.id) {
@@ -162,7 +162,7 @@ internal fun PageHeader(
                 },
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
         DocumentMetadataPanel(
             state = state,
             document = document,

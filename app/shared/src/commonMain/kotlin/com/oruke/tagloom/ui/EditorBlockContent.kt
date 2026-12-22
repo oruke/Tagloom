@@ -151,24 +151,29 @@ internal fun TextBlockContent(
                 }
             }
         }
-        val quoteBorderColor = MaterialTheme.colorScheme.primary
+        val quoteBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
         val quoteModifier = if (block.type == BlockTypes.QUOTE) {
             Modifier.weight(1f)
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                    shape = RoundedCornerShape(0.dp, 4.dp, 4.dp, 0.dp)
+                    color = tagloomPanelContainerColor(),
+                    shape = RoundedCornerShape(
+                        topStart = 2.dp,
+                        topEnd = TagloomSurfaceTokens.ControlCornerRadius,
+                        bottomEnd = TagloomSurfaceTokens.ControlCornerRadius,
+                        bottomStart = 2.dp,
+                    ),
                 )
                 .drawBehind {
-                    val borderThickness = 3.5.dp.toPx()
-                    val cornerRadius = 1.75.dp.toPx()
+                    val borderThickness = 2.5.dp.toPx()
+                    val cornerRadius = 1.25.dp.toPx()
                     drawRoundRect(
                         color = quoteBorderColor,
                         topLeft = androidx.compose.ui.geometry.Offset(0f, 0f),
                         size = androidx.compose.ui.geometry.Size(borderThickness, size.height),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius, cornerRadius)
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius, cornerRadius),
                     )
                 }
-                .padding(start = 12.dp, top = quoteVerticalPadding, bottom = quoteVerticalPadding, end = 8.dp)
+                .padding(start = 12.dp, top = quoteVerticalPadding, bottom = quoteVerticalPadding, end = 10.dp)
         } else {
             Modifier.weight(1f).let {
                 if (block.type == BlockTypes.TODO && (block.content as? TodoBlockContent)?.checked == true) {

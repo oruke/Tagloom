@@ -435,8 +435,17 @@
     <string name="editor_color_green">Green</string>
     <string name="editor_color_teal">Teal</string>
     <string name="editor_color_blue">Blue</string>
+    <string name="editor_color_indigo">Indigo</string>
     <string name="editor_color_purple">Purple</string>
     <string name="editor_color_pink">Pink</string>
+    <string name="editor_color_choose">Change color</string>
+    <string name="editor_tag_color">Type color</string>
+    <string name="editor_tag_color_hint">Set a soft accent tint for this note type across page identity bars, type library, and pickers.</string>
+    <string name="editor_tag_remove_chip">Remove %1$s</string>
+    <string name="editor_properties_section_title">Properties</string>
+    <string name="editor_properties_count">Properties · %1$d</string>
+    <string name="editor_properties_collapse">Collapse properties</string>
+    <string name="editor_properties_expand">Expand properties</string>
     <string name="editor_property_type_text">Text</string>
     <string name="editor_property_type_number">Number</string>
     <string name="editor_property_type_boolean">Checkbox</string>

@@ -159,23 +159,23 @@ internal fun CalloutBlockEditor(
     val foldState = LocalEditorFoldState.current
     val collapsed = foldState?.isCollapsed(block) == true
     var toneMenuOpen by remember(block.id) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(style.container, shape)
-            .border(1.dp, style.border, shape)
+            .border(TagloomSurfaceTokens.HairlineBorderWidth, style.border, shape)
             .drawBehind {
                 drawRoundRect(
                     color = style.accent,
                     topLeft = Offset.Zero,
-                    size = Size(3.5.dp.toPx(), size.height),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    size = Size(2.5.dp.toPx(), size.height),
+                    cornerRadius = CornerRadius(1.25.dp.toPx(), 1.25.dp.toPx()),
                 )
             }
-            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 13.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
             .testTag("callout-block-${block.id.value}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -187,8 +187,9 @@ internal fun CalloutBlockEditor(
             Box {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
                         .background(style.accent.copy(alpha = 0.14f))
+                        .tagloomHandPointer()
                         .clickable { toneMenuOpen = true }
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                         .testTag("callout-tone-${block.id.value}"),
@@ -208,29 +209,23 @@ internal fun CalloutBlockEditor(
                         color = style.accent,
                     )
                 }
-                DropdownMenu(
+                TagloomDropdownMenu(
                     expanded = toneMenuOpen,
                     onDismissRequest = { toneMenuOpen = false },
                 ) {
                     CalloutTones.ALL.forEach { candidateTone ->
                         val candidateStyle = rememberCalloutToneStyle(candidateTone)
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = candidateStyle.glyph,
-                                        color = candidateStyle.accent,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = stringResource(candidateStyle.labelRes),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
+                        TagloomMenuItem(
+                            text = stringResource(candidateStyle.labelRes),
+                            leadingIcon = {
+                                Text(
+                                    text = candidateStyle.glyph,
+                                    color = candidateStyle.accent,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
                             },
+                            selected = CalloutTones.normalizeOrDefault(content.tone) == candidateTone,
                             onClick = {
                                 state.updateCalloutTone(block.id, candidateTone)
                                 toneMenuOpen = false

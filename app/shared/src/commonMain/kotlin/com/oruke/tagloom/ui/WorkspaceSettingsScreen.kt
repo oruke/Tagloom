@@ -92,44 +92,28 @@ internal fun WorkspaceSettingsEntry(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    SidebarNavRow(
+        selected = selected,
         onClick = onClick,
-        modifier = modifier.semantics { this.selected = selected }.testTag("workspace-settings-entry"),
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            Color.Transparent
-        },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 38.dp)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_settings),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            Text(
-                text = stringResource(Res.string.workspace_settings_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-            )
-        }
+        height = 34.dp,
+        modifier = modifier.testTag("workspace-settings-entry"),
+    ) { hovered, isSelected ->
+        Icon(
+            painter = painterResource(Res.drawable.ic_settings),
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = when {
+                isSelected -> MaterialTheme.colorScheme.primary
+                hovered -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Text(
+            text = stringResource(Res.string.workspace_settings_title),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

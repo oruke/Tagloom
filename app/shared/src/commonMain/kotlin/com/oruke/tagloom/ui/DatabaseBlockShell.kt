@@ -86,15 +86,18 @@ internal fun DatabaseViewPane(
         val compact = maxWidth < EMBEDDED_BLOCK_COMPACT_BREAKPOINT
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius))
+                .background(MaterialTheme.colorScheme.surface)
                 .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    RoundedCornerShape(6.dp),
+                    TagloomSurfaceTokens.HairlineBorderWidth,
+                    tagloomPanelBorderColor(),
+                    RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
                 ),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) 52.dp else 46.dp)
+                modifier = Modifier.fillMaxWidth()
+                    .background(tagloomPanelContainerColor())
+                    .heightIn(min = if (compact) 48.dp else 42.dp)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

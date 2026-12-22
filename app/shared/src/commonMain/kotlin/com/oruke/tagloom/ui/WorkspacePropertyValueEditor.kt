@@ -1,5 +1,6 @@
 package com.oruke.tagloom.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -10,7 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,7 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.domain.property.EffectiveProperty
 import com.oruke.tagloom.core.model.PropertyDefinition
@@ -69,27 +74,68 @@ internal fun WorkspacePropertyValueEditor(
     val hovered by hoverSource.collectIsHoveredAsState()
     val manuallyAttached = document.note.manualPropertyBindings.any { binding -> binding.propertyId == definition.id }
     val required = property.binding?.required == true
+    val rowBg by animateFlatInteractiveSurfaceColor(
+        hovered = hovered || menuOpen,
+        onChromeContainer = true,
+    )
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 32.dp).hoverable(hoverSource),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
+            .background(rowBg)
+            .hoverable(hoverSource)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = if (required) "${definition.name} *" else definition.name,
-            modifier = Modifier.width(88.dp).clickable { menuOpen = true },
+            modifier = Modifier
+                .width(76.dp)
+                .padding(end = 6.dp)
+                .tagloomHandPointer()
+                .clickable { menuOpen = true },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (hovered || menuOpen) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Box(Modifier.weight(1f)) {
             PropertyValueControl(state, document, property, onCreateOption)
         }
-        Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
             if (hovered || menuOpen) {
-                Text(
-                    "⋯",
-                    modifier = Modifier.clickable { menuOpen = true }.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                val moreInteraction = remember(document.id, definition.id) { MutableInteractionSource() }
+                val moreHovered by moreInteraction.collectIsHoveredAsState()
+                val moreBg by animateFlatInteractiveSurfaceColor(
+                    hovered = moreHovered,
+                    selected = menuOpen,
+                    onChromeContainer = true,
                 )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(moreBg)
+                        .hoverable(moreInteraction)
+                        .tagloomHandPointer()
+                        .clickable { menuOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "⋯",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (moreHovered || menuOpen) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
             }
             TagloomDropdownMenu(
                 expanded = menuOpen,
@@ -368,12 +414,23 @@ internal fun MetadataInlineAction(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg by animateFlatInteractiveSurfaceColor(hovered = hovered && enabled, onChromeContainer = true)
     Text(
         label,
         modifier = Modifier
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
+            .background(bg)
+            .hoverable(interaction, enabled = enabled)
+            .tagloomHandPointer(enabled)
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         style = MaterialTheme.typography.bodySmall,
-        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline,
+        color = when {
+            !enabled -> MaterialTheme.colorScheme.outline
+            hovered -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
     )
 }

@@ -137,8 +137,12 @@ internal fun BaseTableBlockEditor(
                         }
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius))
+                                .border(
+                                    TagloomSurfaceTokens.HairlineBorderWidth,
+                                    tagloomPanelBorderColor(),
+                                    RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
+                                ),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 activeColumns.forEach { column ->

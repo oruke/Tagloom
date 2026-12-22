@@ -41,6 +41,7 @@ internal fun PropertyOptionManagementDialog(
     var selectedId by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var parentId by remember { mutableStateOf<String?>(null) }
+    var colorToken by remember { mutableStateOf<String?>(null) }
     var parentMenu by remember { mutableStateOf(false) }
     var invalid by remember { mutableStateOf(false) }
     val selected = current.options.firstOrNull { it.id == selectedId }
@@ -66,14 +67,24 @@ internal fun PropertyOptionManagementDialog(
             ) {
                 if (!editing) {
                     TextButton(onClick = {
-                        selectedId = null; name = ""; parentId = null; invalid = false; editing = true
+                        selectedId = null
+                        name = ""
+                        parentId = null
+                        colorToken = SemanticColorTokens.nextAutoColorToken(current.options.map(PropertyOption::colorToken))
+                        invalid = false
+                        editing = true
                     }) { Text(stringResource(Res.string.option_new)) }
                     current.options.sortedBy { PropertyOptionTree.label(current.options, it.id) }.forEach { option ->
                         val path = PropertyOptionTree.path(current.options, option.id)
+                        val chipColors = resolveTagloomChipColors(option.colorToken)
                         Surface(
-                            Modifier.fillMaxWidth().clickable {
-                                selectedId = option.id; name = option.label; parentId = option.parentOptionId; invalid =
-                                false; editing = true
+                            Modifier.fillMaxWidth().tagloomHandPointer().clickable {
+                                selectedId = option.id
+                                name = option.label
+                                parentId = option.parentOptionId
+                                colorToken = option.colorToken
+                                invalid = false
+                                editing = true
                             }.testTag("option-edit-${option.id}"),
                             color = Color.Transparent,
                             shape = MaterialTheme.shapes.small
@@ -86,8 +97,13 @@ internal fun PropertyOptionManagementDialog(
                                     end = 8.dp
                                 ),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Surface(
+                                    modifier = Modifier.size(10.dp),
+                                    color = chipColors.dot,
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                ) {}
                                 Column(Modifier.weight(1f)) {
                                     Text(option.label, style = MaterialTheme.typography.bodyMedium)
                                     if (path.size > 1) Text(
@@ -109,6 +125,14 @@ internal fun PropertyOptionManagementDialog(
                         label = { Text(stringResource(Res.string.option_name)) },
                         singleLine = true,
                         enabled = !catalog.busy
+                    )
+                    Text(stringResource(Res.string.editor_color_choose), style = MaterialTheme.typography.labelMedium)
+                    TagloomColorSwatchGrid(
+                        selectedToken = colorToken,
+                        onSelectColor = { next -> colorToken = next; invalid = false },
+                        enabled = !catalog.busy,
+                        swatchSize = 22.dp,
+                        modifier = Modifier.testTag("option-color-grid"),
                     )
                     Text(stringResource(Res.string.option_parent), style = MaterialTheme.typography.labelMedium)
                     Box {
@@ -175,7 +199,12 @@ internal fun PropertyOptionManagementDialog(
                 onClick = {
                     scope.launch {
                         val id = selectedId ?: state.createEditorId("option")
-                        val replacement = PropertyOption(id, name.trim(), selected?.colorToken, parentId)
+                        val replacement = PropertyOption(
+                            id = id,
+                            label = name.trim(),
+                            colorToken = SemanticColorTokens.normalize(colorToken),
+                            parentOptionId = parentId,
+                        )
                         val options = current.options.map { if (it.id == id) replacement else it }
                             .let { if (selectedId == null) it + replacement else it }
                         val next = runCatching { current.copy(options = options) }.getOrNull()

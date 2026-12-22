@@ -103,11 +103,12 @@ internal fun CascaderValueField(
         stringResource(Res.string.property_cascader_placeholder)
     }
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    val compactSnug = variant == PropertyFieldVariant.METADATA_ROW
+    Box(modifier = modifier.then(if (compactSnug) Modifier else Modifier.fillMaxWidth())) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .then(if (compactSnug) Modifier else Modifier.fillMaxWidth())
+                .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
                 .background(
                     when {
                         open -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
@@ -116,28 +117,33 @@ internal fun CascaderValueField(
                     },
                 )
                 .hoverable(interaction)
+                .tagloomHandPointer(editable)
                 .clickable(enabled = editable, role = Role.Button) { open = true }
                 .padding(
                     start = if (variant == PropertyFieldVariant.TABLE_CELL) 2.dp else 0.dp,
                     end = 4.dp,
-                    top = if (variant == PropertyFieldVariant.TABLE_CELL) 3.dp else 4.dp,
-                    bottom = if (variant == PropertyFieldVariant.TABLE_CELL) 3.dp else 4.dp,
+                    top = 3.dp,
+                    bottom = 3.dp,
                 )
                 .testTag("cascader-field-${definition.id.value}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Box(
+                modifier = if (compactSnug) Modifier else Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 if (pathText.isNotBlank()) {
-                    val chipColors = optionChipColors(selectedOption?.colorToken)
+                    val chipColors = resolveTagloomChipColors(selectedOption?.colorToken)
                     Surface(
-                        color = chipColors.first,
-                        contentColor = chipColors.second,
-                        shape = MaterialTheme.shapes.small,
+                        color = chipColors.container,
+                        contentColor = chipColors.content,
+                        shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+                        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, chipColors.border),
                     ) {
                         Text(
                             text = pathText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
                             style = if (variant == PropertyFieldVariant.TABLE_CELL) {
                                 MaterialTheme.typography.labelSmall
                             } else {
@@ -168,6 +174,7 @@ internal fun CascaderValueField(
                     modifier = Modifier
                         .size(14.dp)
                         .clip(RoundedCornerShape(4.dp))
+                        .tagloomHandPointer()
                         .clickable { onCommit(null) }
                         .testTag("cascader-clear-${definition.id.value}"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

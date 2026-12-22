@@ -12,6 +12,7 @@ import com.oruke.tagloom.core.model.PropertyOption
 import com.oruke.tagloom.core.model.PropertyOptionInputMode
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.PropertyValueSource
+import com.oruke.tagloom.core.model.SemanticColorTokens
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
 import com.oruke.tagloom.core.model.withAppliedObjectType
@@ -210,6 +211,7 @@ internal fun TagloomEditorState.planFreePropertyOption(
     val option = PropertyOption(
         id = createEditorId("option"),
         label = normalized,
+        colorToken = SemanticColorTokens.nextAutoColorToken(definition.options.map(PropertyOption::colorToken)),
     )
     return FreePropertyOptionPlan(
         definition = definition.copy(options = definition.options + option),

@@ -153,12 +153,12 @@ internal fun EditorCodeField(
     Column(
         modifier = modifier
             .testTag("code-block-${block.id.value}")
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius))
+            .background(tagloomPanelContainerColor())
             .border(
-                1.dp,
-                if (focused) MaterialTheme.colorScheme.outlineVariant else Color.Transparent,
-                RoundedCornerShape(8.dp),
+                TagloomSurfaceTokens.HairlineBorderWidth,
+                tagloomPanelBorderColor(active = focused),
+                RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
             ),
     ) {
         CodeBlockToolbar(

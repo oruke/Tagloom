@@ -21,7 +21,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -174,6 +176,8 @@ internal object WorkspacePaneWidthCalculator {
  * @param onWidthPreview 拖拽进行中实时预览宽度回调（仅更新内存状态，零写盘）。
  * @param onWidthCommit 拖拽结束时持久化最终宽度的回调。
  * @param onResetDefault 双击分隔条恢复默认宽度的回调。
+ * @param leadingSurfaceColor 左侧相邻面板背景色，用于消除 8dp 命中热区在交界处透底。
+ * @param trailingSurfaceColor 右侧相邻面板背景色，使 1dp 细线精确压在双面板交界像素上。
  * @param modifier 外部修饰符。
  */
 @Composable
@@ -186,6 +190,8 @@ internal fun WorkspaceResizableDivider(
     onWidthPreview: (Float) -> Unit,
     onWidthCommit: (Float) -> Unit,
     onResetDefault: () -> Unit,
+    leadingSurfaceColor: Color = Color.Transparent,
+    trailingSurfaceColor: Color = Color.Transparent,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -209,11 +215,20 @@ internal fun WorkspaceResizableDivider(
     val lineWidth: Dp = if (active) 2.dp else 1.dp
     val dragDescription = stringResource(Res.string.workspace_divider_drag_tooltip)
 
-    // 分隔条占满整列高度，采用水平双向光标 + 主题色微光 + 无障碍描述提示，避免 TooltipBox 拦截拖拽手势或悬浮于窗口顶边。
+    // 分隔条占满整列高度，左右各半填充相邻面板色使 1dp 细线严格落在像素交界处，同时保持 8dp 隐藏拖拽热区。
     Box(
         modifier = modifier
             .fillMaxHeight()
             .width(8.dp)
+            .drawBehind {
+                val half = size.width / 2f
+                if (leadingSurfaceColor != Color.Transparent) {
+                    drawRect(leadingSurfaceColor, topLeft = Offset.Zero, size = Size(half, size.height))
+                }
+                if (trailingSurfaceColor != Color.Transparent) {
+                    drawRect(trailingSurfaceColor, topLeft = Offset(half, 0f), size = Size(size.width - half, size.height))
+                }
+            }
             .semantics { contentDescription = dragDescription }
             .hoverable(interactionSource)
             .pointerHoverIcon(horizontalResizePointerIcon())

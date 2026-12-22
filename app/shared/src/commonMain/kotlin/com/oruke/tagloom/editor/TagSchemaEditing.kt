@@ -17,6 +17,8 @@ import com.oruke.tagloom.core.workspace.WorkspaceDefaults
  * @param propertyBindings 当前标签直接声明的属性绑定。
  * @param iconKey 显式图标目录键；为空表示不使用图标。
  * @param availableProperties 已确认属性与当前表单的新属性草稿。
+ * @param aiAccessPolicy 笔记类型默认 AI 访问策略。
+ * @param colorToken 显式笔记类型颜色 token；为空表示默认中性色。
  * @return 已规范化且不会制造继承环的标签定义。
  */
 internal fun TagloomEditorState.buildTagDefinitionDraft(
@@ -27,6 +29,7 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
     iconKey: String? = existing.iconKey,
     availableProperties: List<com.oruke.tagloom.core.model.PropertyDefinition> = propertyDefinitions,
     aiAccessPolicy: com.oruke.tagloom.core.model.AiAccessPolicy = existing.aiAccessPolicy,
+    colorToken: String? = existing.colorToken,
 ): TagDefinition {
     val normalizedName = name.trim()
     val normalizedParents = parentTagIds.distinct()
@@ -44,6 +47,7 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
         parentTagIds = normalizedParents,
         propertyBindings = propertyBindings,
         iconKey = iconKey,
+        colorToken = colorToken?.trim()?.takeIf(String::isNotEmpty),
         aiAccessPolicy = aiAccessPolicy,
     )
     val errors = validateTagDefinition(definition)

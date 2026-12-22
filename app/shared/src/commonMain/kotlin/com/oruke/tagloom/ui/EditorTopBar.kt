@@ -178,9 +178,9 @@ internal fun EditorStickyTopBar(
     } else {
         ""
     }
-    // 顶部未滚动时隐藏底线保持页面通透；一旦滚动、进入 Diff 审阅或展开右侧常驻大纲，立即与伴随栏顶线对齐成完整 T 字边界。
+    // 未滚动时展示极克制的 0.48 细分隔线清晰界定置顶功能栏与正文画布；滚动、Diff 审阅或展开大纲时加强至 1.0。
     val dividerAlpha by animateFloatAsState(
-        targetValue = if (hasScrolled || isDiffReview || (wideViewport && outlinePinned && outlineItems.isNotEmpty())) 1f else 0f,
+        targetValue = if (hasScrolled || isDiffReview || (wideViewport && outlinePinned && outlineItems.isNotEmpty())) 1f else 0.48f,
         animationSpec = tween(durationMillis = 160),
     )
 
@@ -601,7 +601,7 @@ internal fun EditorTopBarIconButton(
         Box(
             modifier = modifier
                 .size(buttonSize)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
                 .background(background)
                 .hoverable(interaction)
                 .clickable(

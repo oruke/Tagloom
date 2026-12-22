@@ -12,13 +12,14 @@ import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
 /**
- * 渲染 select 类属性的有序选项草稿列表与校验反馈。
+ * 渲染 select 类属性的有序选项草稿列表、颜色选择与校验反馈。
  *
  * @param options 当前有序选项草稿。
  * @param inputMode 固定模式要求至少一个选项，自由模式允许从空目录开始。
  * @param hasBlankOption 是否存在空名称。
  * @param hasDuplicateOption 是否存在不区分大小写的重复名称。
  * @param onLabelChange 更新一个选项名称。
+ * @param onColorChange 更新一个选项的语义颜色 token。
  * @param onRemove 移除一个选项。
  * @param onAdd 追加新选项。
  * @param hierarchical 是否显示父级目录选择。
@@ -32,6 +33,7 @@ internal fun PropertyOptionDraftList(
     hasBlankOption: Boolean,
     hasDuplicateOption: Boolean,
     onLabelChange: (Int, String) -> Unit,
+    onColorChange: (Int, String?) -> Unit = { _, _ -> },
     onRemove: (Int) -> Unit,
     onAdd: () -> Unit,
     hierarchical: Boolean = false,
@@ -47,10 +49,11 @@ internal fun PropertyOptionDraftList(
             val descendants = mutableSetOf(identity)
             var count: Int
             do {
-                count = descendants.size; options.forEachIndexed { position, item ->
-                    if (item.parentOptionId in descendants) descendants.add(
-                        optionDraftIdentity(item, position)
-                    )
+                count = descendants.size
+                options.forEachIndexed { position, item ->
+                    if (item.parentOptionId in descendants) {
+                        descendants.add(optionDraftIdentity(item, position))
+                    }
                 }
             } while (descendants.size != count)
             Column {
@@ -59,6 +62,11 @@ internal fun PropertyOptionDraftList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    InlineColorSwatchTrigger(
+                        colorToken = option.colorToken,
+                        onSelectColor = { nextColor -> onColorChange(index, nextColor) },
+                        triggerTestTag = "option-draft-color-$index",
+                    )
                     OutlinedTextField(
                         value = option.label,
                         onValueChange = { label -> onLabelChange(index, label) },
@@ -70,35 +78,47 @@ internal fun PropertyOptionDraftList(
                         Text(stringResource(Res.string.editor_action_remove))
                     }
                 }
-                if (hierarchical) Box {
-                    TextButton(onClick = { parentMenu = true }) {
-                        Text(
-                            stringResource(Res.string.option_parent) + ": " + optionDraftPath(
-                                options,
-                                option.parentOptionId
-                            ).ifBlank { stringResource(Res.string.option_root) },
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                    TagloomDropdownMenu(parentMenu, { parentMenu = false }) {
-                        TagloomMenuItem(
-                            stringResource(Res.string.option_root),
-                            onClick = { onParentChange(index, null); parentMenu = false })
-                        options.forEachIndexed { position, item ->
-                            val parent = optionDraftIdentity(item, position)
-                            if (parent !in descendants && item.label.isNotBlank()) TagloomMenuItem(
-                                optionDraftPath(
+                if (hierarchical) {
+                    Box {
+                        TextButton(onClick = { parentMenu = true }) {
+                            Text(
+                                stringResource(Res.string.option_parent) + ": " + optionDraftPath(
                                     options,
-                                    parent
-                                ), onClick = { onParentChange(index, parent); parentMenu = false })
+                                    option.parentOptionId,
+                                ).ifBlank { stringResource(Res.string.option_root) },
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        TagloomDropdownMenu(parentMenu, { parentMenu = false }) {
+                            TagloomMenuItem(
+                                stringResource(Res.string.option_root),
+                                onClick = {
+                                    onParentChange(index, null)
+                                    parentMenu = false
+                                },
+                            )
+                            options.forEachIndexed { position, item ->
+                                val parent = optionDraftIdentity(item, position)
+                                if (parent !in descendants && item.label.isNotBlank()) {
+                                    TagloomMenuItem(
+                                        optionDraftPath(options, parent),
+                                        onClick = {
+                                            onParentChange(index, parent)
+                                            parentMenu = false
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (hasChildren || option.id in usedOptionIds) Text(
-                    stringResource(if (hasChildren) Res.string.option_delete_children else Res.string.option_delete_used),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (hasChildren || option.id in usedOptionIds) {
+                    Text(
+                        stringResource(if (hasChildren) Res.string.option_delete_children else Res.string.option_delete_used),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         OutlinedButton(onClick = onAdd) { Text(stringResource(Res.string.editor_property_add_option)) }
@@ -115,6 +135,7 @@ internal fun PropertyOptionDraftList(
 
 /**
  * 读取旧选项或未确认草稿的表单身份，不将显示名称用作业务 ID。
+ *
  * @param draft 当前行草稿。
  * @param index 尚无草稿身份的历史调用方行号。
  * @return 只用于表单父边计算的身份。
@@ -124,17 +145,20 @@ private fun optionDraftIdentity(draft: PropertyOptionDraft, index: Int): String 
 
 /**
  * 计算未确认选项的展示路径，循环时有界退出而不吞掉用户草稿。
+ *
  * @param drafts 当前完整表单目录。
  * @param id 要展示的项身份。
  * @return 根到当前项的名称路径。
  */
 private fun optionDraftPath(drafts: List<PropertyOptionDraft>, id: String?): String {
     val byId = drafts.mapIndexed { index, item -> optionDraftIdentity(item, index) to item }.toMap()
-    val names = mutableListOf<String>();
-    val seen = mutableSetOf<String>();
+    val names = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
     var current = id
     while (current != null && seen.add(current)) {
-        val item = byId[current] ?: break; names.add(0, item.label); current = item.parentOptionId
+        val item = byId[current] ?: break
+        names.add(0, item.label)
+        current = item.parentOptionId
     }
     return names.joinToString(" / ")
 }

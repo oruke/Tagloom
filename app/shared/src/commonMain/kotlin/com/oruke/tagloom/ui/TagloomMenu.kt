@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,14 +38,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 
 /**
- * Stitch 设计系统统一定制的 Tagloom 下拉菜单容器。
+ * Tagloom 全局统一的扁平层次下拉菜单容器。
  *
  * 规范要求：
- * - 8dp 圆角；
- * - 1dp `outlineVariant.copy(alpha = 0.65f)` 边框；
- * - 纯净 Surface 背景色；
- * - `tonalElevation = 0.dp`, `shadowElevation = 8.dp`；
- * - 内衬 4dp 边距。
+ * - `8dp` 面板圆角；
+ * - `1dp` `outlineVariant` 细描边；
+ * - 纯净 Surface 底色与克制 `4dp` 轻阴影；
+ * - 内衬 `4dp` 边距。
  *
  * @param expanded 菜单是否展开。
  * @param onDismissRequest 关闭菜单回调。
@@ -71,11 +71,11 @@ fun TagloomDropdownMenu(
         offset = offset,
         scrollState = scrollState,
         properties = properties,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shadowElevation = 4.dp,
+        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -86,21 +86,12 @@ fun TagloomDropdownMenu(
 }
 
 /**
- * Stitch 设计系统统一定制的 Tagloom 菜单项。
- *
- * 支持特性：
- * - 单行标准项（高度 34dp）；
- * - 双行说明项（高度 48dp，通过 [description] 触发）；
- * - 前置图标 / 符号（18~20dp 居中对齐）；
- * - 后置快捷键提示文本 [trailingText] 与后置图标 [trailingIcon]；
- * - 激活选中状态 [selected]；
- * - 危险警示动作 [destructive]（红色警示色与警示悬停底色）；
- * - 悬停动效与禁用状态 [enabled]。
+ * Tagloom 全局统一扁平菜单项（纯文本标题 + 可选副标题、图标与快捷键）。
  *
  * @param text 菜单主标题文本。
  * @param onClick 点击回调。
  * @param modifier 外部布局修饰符。
- * @param description 菜单副标题/用途说明（非空时渲染为 48dp 双行卡片）。
+ * @param description 菜单副标题/用途说明（非空时渲染为 46dp 双行项）。
  * @param leadingIcon 前置图标组件。
  * @param trailingText 后置快捷键或辅助文本。
  * @param trailingIcon 后置图标组件。
@@ -123,29 +114,31 @@ fun TagloomMenuItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
-
-    val backgroundColor = when {
-        !enabled -> Color.Transparent
-        destructive -> if (hovered) MaterialTheme.colorScheme.error.copy(alpha = 0.08f) else Color.Transparent
-        hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-        else -> Color.Transparent
-    }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val backgroundColor by animateFlatInteractiveSurfaceColor(
+        hovered = hovered && enabled,
+        pressed = pressed && enabled,
+        selected = selected && enabled,
+        destructive = destructive && enabled,
+    )
 
     val contentColor = when {
         !enabled -> MaterialTheme.colorScheme.outline
         destructive -> MaterialTheme.colorScheme.error
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
 
-    val itemHeight = if (description.isNullOrBlank()) 34.dp else 48.dp
+    val itemHeight = if (description.isNullOrBlank()) 32.dp else 46.dp
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(itemHeight)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
             .background(backgroundColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .tagloomHandPointer(enabled)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -158,7 +151,7 @@ fun TagloomMenuItem(
     ) {
         if (leadingIcon != null) {
             Box(
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 leadingIcon()
@@ -170,16 +163,16 @@ fun TagloomMenuItem(
         ) {
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = contentColor,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -195,7 +188,6 @@ fun TagloomMenuItem(
         }
         if (trailingIcon != null) {
             Box(
-                modifier = Modifier.size(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 trailingIcon()
@@ -205,13 +197,13 @@ fun TagloomMenuItem(
 }
 
 /**
- * Stitch 设计系统统一定制的自定义内容菜单项。
+ * Tagloom 全局统一扁平自定义内容菜单项（支持芯片、色点触发器等自定义槽位）。
  *
  * @param onClick 点击回调。
  * @param modifier 外部布局修饰符。
  * @param leadingIcon 前置图标组件。
  * @param trailingText 后置快捷键或辅助文本。
- * @param trailingIcon 后置图标组件。
+ * @param trailingIcon 后置图标或动作组件（如行内改色触发器）。
  * @param selected 是否为选中/激活状态。
  * @param destructive 是否为危险动作。
  * @param enabled 是否可交互。
@@ -228,26 +220,27 @@ fun TagloomMenuItem(
     selected: Boolean = false,
     destructive: Boolean = false,
     enabled: Boolean = true,
-    height: Dp = 34.dp,
+    height: Dp = 32.dp,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
-
-    val backgroundColor = when {
-        !enabled -> Color.Transparent
-        destructive -> if (hovered) MaterialTheme.colorScheme.error.copy(alpha = 0.08f) else Color.Transparent
-        hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-        else -> Color.Transparent
-    }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val backgroundColor by animateFlatInteractiveSurfaceColor(
+        hovered = hovered && enabled,
+        pressed = pressed && enabled,
+        selected = selected && enabled,
+        destructive = destructive && enabled,
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
             .background(backgroundColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .tagloomHandPointer(enabled)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -260,7 +253,7 @@ fun TagloomMenuItem(
     ) {
         if (leadingIcon != null) {
             Box(
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 leadingIcon()
@@ -281,7 +274,6 @@ fun TagloomMenuItem(
         }
         if (trailingIcon != null) {
             Box(
-                modifier = Modifier.size(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 trailingIcon()
@@ -291,7 +283,7 @@ fun TagloomMenuItem(
 }
 
 /**
- * Stitch 设计系统统一定制的 1dp 菜单分割线。
+ * Tagloom 全局统一 1dp 菜单分割线。
  *
  * @param modifier 外部布局修饰符。
  */
@@ -303,13 +295,13 @@ fun TagloomMenuDivider(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        thickness = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        thickness = TagloomSurfaceTokens.HairlineBorderWidth,
+        color = tagloomSubtleDividerColor(),
     )
 }
 
 /**
- * Stitch 设计系统统一定制的分组小标题。
+ * Tagloom 全局统一菜单分组小标题。
  *
  * @param title 分组标题文本。
  * @param modifier 外部布局修饰符。

@@ -219,6 +219,11 @@ internal fun PropertyDefinitionDialog(
                                 if (currentIndex == index) option.copy(label = label) else option
                             }
                         },
+                        onColorChange = { index, colorToken ->
+                            optionDrafts = optionDrafts.mapIndexed { currentIndex, option ->
+                                if (currentIndex == index) option.copy(colorToken = colorToken) else option
+                            }
+                        },
                         onRemove = { index ->
                             optionDrafts = optionDrafts.filterIndexed { currentIndex, _ -> currentIndex != index }
                         },
@@ -226,6 +231,9 @@ internal fun PropertyDefinitionDialog(
                             optionDrafts += PropertyOptionDraft(
                                 id = null,
                                 label = nextOptionLabel,
+                                colorToken = com.oruke.tagloom.core.model.SemanticColorTokens.nextAutoColorToken(
+                                    optionDrafts.map(PropertyOptionDraft::colorToken),
+                                ),
                                 draftId = "draft-${draftSequence++}",
                             )
                         },

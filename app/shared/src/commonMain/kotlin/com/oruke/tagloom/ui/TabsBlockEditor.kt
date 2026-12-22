@@ -129,12 +129,18 @@ internal fun TabsBlockEditor(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(6.dp)),
+            .clip(RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(
+                TagloomSurfaceTokens.HairlineBorderWidth,
+                tagloomPanelBorderColor(),
+                RoundedCornerShape(TagloomSurfaceTokens.PanelCornerRadius),
+            ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(tagloomPanelContainerColor())
                 .height(TAB_STRIP_HEIGHT)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp, vertical = 4.dp),

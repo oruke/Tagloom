@@ -71,13 +71,53 @@ internal fun SupertagLibraryScreen(
             )
             LazyColumn(Modifier.weight(1f).testTag("supertag-library-list")) {
                 items(matches, key = { it.id.value }) { tag ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !controller.busy) { onEdit(tag) }
-                        .padding(vertical = 16.dp).testTag("supertag-library-item-${tag.id.value}"),
+                    val hasColor = TagloomColorPalette.swatchFor(tag.colorToken) != null
+                    val tagColors = resolveTagloomChipColors(tag.colorToken)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .tagloomHandPointer(!controller.busy)
+                            .clickable(enabled = !controller.busy) { onEdit(tag) }
+                            .padding(vertical = 14.dp, horizontal = 8.dp)
+                            .testTag("supertag-library-item-${tag.id.value}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SupertagIcon(tag.iconKey)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (tag.iconKey != null) {
+                            SupertagIcon(
+                                key = tag.iconKey,
+                                tint = if (hasColor) tagColors.content else MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (hasColor) {
+                            Surface(
+                                modifier = Modifier.size(12.dp),
+                                color = tagColors.dot,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            ) {}
+                        }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(tag.name, style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(tag.name, style = MaterialTheme.typography.titleMedium)
+                                if (hasColor) {
+                                    Surface(
+                                        color = tagColors.container,
+                                        contentColor = tagColors.content,
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            TagloomSurfaceTokens.HairlineBorderWidth,
+                                            tagColors.border,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = tag.name,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 supertagSummary(state, tag),
                                 style = MaterialTheme.typography.bodySmall,

@@ -63,9 +63,9 @@ internal fun DocumentMetadataPanel(
             },
             onCreateTag = onCreatePropertyOption,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         DocumentDescription(state = state, document = document)
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(10.dp))
         if (effectiveProperties == null) {
             InlineSchemaMessage(
                 stringResource(Res.string.editor_schema_inheritance_invalid),

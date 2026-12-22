@@ -66,6 +66,35 @@ internal class PropertyOptionCatalogController(
     }
 
     /**
+     * 原地更新指定属性下某选项的语义颜色 token，并通过统一工作区事务持久化。
+     *
+     * 仅更新 `colorToken` 字段、完整保留其余选项与稳定 ID，适用于普通标签、单选、多选与数据库下拉行内改色。
+     *
+     * @param definition 当前属性定义（若目录中已存在更新版本则优先以最新目录为准）。
+     * @param optionId 目标稳定选项 ID。
+     * @param colorToken 新颜色 token；为空表示恢复默认中性色。
+     * @return 事务持久化并刷新目录成功时返回 `true`。
+     */
+    suspend fun updateOptionColor(
+        definition: PropertyDefinition,
+        optionId: String,
+        colorToken: String?,
+    ): Boolean {
+        val latest = editor.propertyDefinitions.firstOrNull { it.id == definition.id } ?: definition
+        val target = latest.options.firstOrNull { it.id == optionId } ?: return false
+        val normalized = SemanticColorTokens.normalize(colorToken)
+        if (SemanticColorTokens.normalize(target.colorToken) == normalized && target.colorToken == normalized) {
+            return true
+        }
+        val updated = latest.copy(
+            options = latest.options.map { option ->
+                if (option.id == optionId) option.copy(colorToken = normalized) else option
+            },
+        )
+        return save(updated)
+    }
+
+    /**
      * 返回当前内存笔记实际使用的选项集合，供删除按钮解释禁用原因。
      * @param id 属性身份。
      * @return 被笔记或草稿引用的稳定选项 ID。
