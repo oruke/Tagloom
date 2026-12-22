@@ -324,6 +324,15 @@ internal class WorkspaceDatabaseController(
     override fun tagDefinitions(): List<TagDefinition> = editorState.tagDefinitions.toList()
 
     /**
+     * 返回当前解锁工作区中可供 relation 关系属性选择的笔记摘要目录。
+     *
+     * @return 按编辑器目录顺序排列的笔记候选列表。
+     */
+    override fun relationCandidates(): List<RelationNoteOption> = editorState.documents.map { document ->
+        RelationNoteOption(document.id, document.note.title, document.note.directTagIds)
+    }
+
+    /**
      * 通过 Note expectedRevision 写入一个 Database 投影单元格。
      *
      * @param noteId 目标 Note ID。

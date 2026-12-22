@@ -269,11 +269,21 @@ internal fun SupertagEditorScreen(
     if (iconPicker) SupertagIconPicker(icon, { icon = it; iconPicker = false }, { iconPicker = false })
     if (newProperty) PropertyDefinitionDialog(
         request = PropertyDialogRequest(null, ""),
-        tagDefinitions = emptyList(),
+        tagDefinitions = state.tagDefinitions.filterNot { it.id == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID },
         fixedDestination = PropertyDefinitionDestination.Workspace,
         onDismiss = { newProperty = false },
-        onConfirm = { propertyName, type, mode, options, hierarchical, _ ->
-            val property = state.buildPropertyDefinitionDraft(null, propertyName, type, mode, options, hierarchical)
+        onConfirm = { form ->
+            val property = state.buildPropertyDefinitionDraft(
+                existing = null,
+                name = form.name,
+                type = form.type,
+                optionInputMode = form.optionInputMode,
+                optionDrafts = form.options,
+                hierarchical = form.hierarchical,
+                cascaderLeafOnly = form.cascaderLeafOnly,
+                relationTargetTagId = form.relationTargetTagId,
+                relationMultiple = form.relationMultiple,
+            )
             newProperties += property
             bindings += TagPropertyBinding(
                 property.id,

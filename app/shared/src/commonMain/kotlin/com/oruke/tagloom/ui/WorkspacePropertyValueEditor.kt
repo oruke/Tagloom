@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,11 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.domain.property.EffectiveProperty
 import com.oruke.tagloom.core.model.PropertyDefinition
@@ -37,9 +31,13 @@ import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.setPropertyAttached
+import com.oruke.tagloom.time.TemporalKind
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
@@ -135,7 +133,7 @@ internal fun WorkspacePropertyValueEditor(
 }
 
 /**
- * 按属性类型选择对应的紧凑值控件。
+ * 按属性类型分发到对应的统一值编辑控件。
  *
  * @param state 编辑器状态。
  * @param document 当前文档。
@@ -152,33 +150,111 @@ private fun PropertyValueControl(
     val definition = requireNotNull(property.definition)
     val editable = property.binding?.readonly != true
     when (definition.type) {
-        PropertyTypes.TEXT,
-        PropertyTypes.EMAIL,
-        -> MetadataTextProperty(state, document, definition, property.value, editable)
+        PropertyTypes.TEXT -> MetadataTextProperty(state, definition, property.value, editable)
 
-        PropertyTypes.URL -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { MetadataTextProperty(state, document, definition, property.value, editable) }
-            val address = com.oruke.tagloom.core.model.LinkUrl.parse(property.value.stringContent())
-            val uri = androidx.compose.ui.platform.LocalUriHandler.current
-            if (address != null) androidx.compose.material3.IconButton(onClick = { runCatching { uri.openUri(address.value) } }, modifier = Modifier.width(28.dp)) {
-                androidx.compose.material3.Icon(org.jetbrains.compose.resources.painterResource(Res.drawable.ic_open_external), stringResource(Res.string.link_open_web), Modifier.width(16.dp))
-            }
-        }
-
-        PropertyTypes.NUMBER -> MetadataNumberProperty(
-            state, document, definition, property.value, editable,
+        PropertyTypes.URL -> UrlEmailPropertyControl(
+            value = property.value.stringContent(),
+            isUrl = true,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onValueChange = { next -> state.propertyEditor.updateText(definition.id, next) },
         )
-        PropertyTypes.DATE -> TemporalValueField(property.value.stringContent(), true, editable,
-            onCommit = { state.propertyEditor.updateDate(definition.id, it) })
-        PropertyTypes.DATETIME -> TemporalValueField(property.value.stringContent(), false, editable,
-            onCommit = { state.propertyEditor.updateText(definition.id, it) })
-        PropertyTypes.BOOLEAN -> MetadataBooleanProperty(state, document, definition, property.value, editable)
+
+        PropertyTypes.EMAIL -> UrlEmailPropertyControl(
+            value = property.value.stringContent(),
+            isUrl = false,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onValueChange = { next -> state.propertyEditor.updateText(definition.id, next) },
+        )
+
+        PropertyTypes.NUMBER -> NumberStepperControl(
+            valueText = property.value.stringContent(),
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onCommit = { raw -> runCatching { state.propertyEditor.updateNumber(definition.id, raw) }.isSuccess },
+        )
+
+        PropertyTypes.DATE -> TemporalValueField(
+            value = property.value.stringContent(),
+            kind = TemporalKind.DATE,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onCommit = { next -> state.propertyEditor.updateDate(definition.id, next) },
+        )
+
+        PropertyTypes.DATETIME -> TemporalValueField(
+            value = property.value.stringContent(),
+            kind = TemporalKind.DATETIME,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onCommit = { next -> state.propertyEditor.updateDateTime(definition.id, next) },
+        )
+
+        PropertyTypes.TIME -> TemporalValueField(
+            value = property.value.stringContent(),
+            kind = TemporalKind.TIME,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onCommit = { next -> state.propertyEditor.updateTime(definition.id, next) },
+        )
+
+        PropertyTypes.BOOLEAN -> CompactBooleanSwitchControl(
+            value = (property.value as? JsonPrimitive)?.booleanOrNull,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onChange = { next -> state.propertyEditor.updateBoolean(definition.id, next) },
+        )
+
         PropertyTypes.SELECT -> MetadataSelectProperty(
             state, document, definition, property.value, editable, multiple = false, onCreateOption,
         )
+
         PropertyTypes.MULTI_SELECT -> MetadataSelectProperty(
             state, document, definition, property.value, editable, multiple = true, onCreateOption,
         )
+
+        PropertyTypes.CASCADER -> CascaderValueField(
+            definition = definition,
+            selectedId = property.value.stringContent().ifBlank { null },
+            editable = editable,
+            state = state,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onCommit = { nextId -> state.propertyEditor.updateCascader(definition.id, nextId) },
+        )
+
+        PropertyTypes.RELATION -> {
+            val candidates = remember(state.documents.toList()) {
+                state.documents.map { doc ->
+                    RelationNoteOption(doc.id, doc.note.title, doc.note.directTagIds)
+                }
+            }
+            RelationPropertyControl(
+                definition = definition,
+                selectedNoteIds = property.value.stringListContent(),
+                candidates = candidates,
+                currentNoteId = document.id,
+                editable = editable,
+                variant = PropertyFieldVariant.METADATA_ROW,
+                onCommit = { ids -> state.propertyEditor.updateRelation(definition.id, ids) },
+                onOpenNote = { noteId -> state.selectDocument(noteId) },
+            )
+        }
+
+        PropertyTypes.RATING -> RatingStarControl(
+            rating = (property.value as? JsonPrimitive)?.intOrNull,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onChange = { next -> state.propertyEditor.updateRating(definition.id, next) },
+        )
+
+        PropertyTypes.PROGRESS -> ProgressBarControl(
+            percent = (property.value as? JsonPrimitive)?.intOrNull,
+            editable = editable,
+            variant = PropertyFieldVariant.METADATA_ROW,
+            onChange = { next -> state.propertyEditor.updateProgress(definition.id, next) },
+        )
+
         else -> Column {
             Text(
                 property.value?.toString()?.take(120).orEmpty().ifBlank { "—" },
@@ -198,10 +274,9 @@ private fun PropertyValueControl(
 }
 
 /**
- * 渲染文本、URL 或邮箱属性的无边框输入。
+ * 渲染纯文本属性的无边框输入。
  *
  * @param state 编辑器状态。
- * @param document 当前文档。
  * @param definition 属性定义。
  * @param effectiveValue 解析标签默认值后的当前展示值。
  * @param editable 当前标签约束是否允许编辑。
@@ -209,7 +284,6 @@ private fun PropertyValueControl(
 @Composable
 private fun MetadataTextProperty(
     state: TagloomEditorState,
-    document: EditorDocument,
     definition: PropertyDefinition,
     effectiveValue: JsonElement?,
     editable: Boolean,
@@ -224,78 +298,6 @@ private fun MetadataTextProperty(
 }
 
 /**
- * 渲染需要确认校验的数值属性；日期类值由独立日期时间编辑流程处理。
- *
- * @param state 编辑器状态。
- * @param document 当前文档。
- * @param definition 属性定义。
- * @param effectiveValue 解析后的当前展示值。
- * @param editable 当前标签约束是否允许编辑。
- */
-@Composable
-private fun MetadataNumberProperty(
-    state: TagloomEditorState,
-    document: EditorDocument,
-    definition: PropertyDefinition,
-    effectiveValue: JsonElement?,
-    editable: Boolean,
-) {
-    val displayed = effectiveValue.stringContent()
-    var draft by remember(document.id, definition.id, displayed) { mutableStateOf(displayed) }
-    var error by remember(document.id, definition.id) { mutableStateOf<String?>(null) }
-    val invalidValueError = stringResource(Res.string.editor_error_invalid_property_value)
-
-    /**
-     * 校验并提交当前草稿，失败时保留用户输入。
-     */
-    fun submitDraft() {
-        runCatching {
-            state.propertyEditor.updateNumber(definition.id, draft)
-        }.onSuccess {
-            error = null
-        }.onFailure {
-            error = invalidValueError
-        }
-    }
-
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MetadataTextField(
-                value = draft,
-                placeholder = stringResource(Res.string.editor_property_number_placeholder),
-                onValueChange = { next ->
-                    draft = next
-                    error = null
-                },
-                readOnly = !editable,
-                modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
-                    if (editable && event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
-                        submitDraft()
-                        true
-                    } else {
-                        false
-                    }
-                },
-            )
-            if (editable && draft.trim() != displayed) {
-                MetadataInlineAction(
-                    label = stringResource(Res.string.editor_action_apply),
-                    enabled = true,
-                    onClick = ::submitDraft,
-                )
-            }
-        }
-        error?.let { message ->
-            Text(
-                message,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
-}
-
-/**
  * 安全读取属性 JSON 值的标量文本。
  *
  * @return 字符串、数字或布尔值文本；类型不匹配时为空。
@@ -305,46 +307,13 @@ private fun JsonElement?.stringContent(): String = runCatching {
 }.getOrDefault("")
 
 /**
- * 渲染布尔属性的紧凑复选框。
+ * 安全读取属性 JSON 数组中的非空字符串列表。
  *
- * @param state 编辑器状态。
- * @param document 当前文档。
- * @param definition 属性定义。
- * @param effectiveValue 解析后的当前展示值。
- * @param editable 当前标签约束是否允许编辑。
+ * @return 关联笔记 ID 或多选 ID 列表。
  */
-@Composable
-private fun MetadataBooleanProperty(
-    state: TagloomEditorState,
-    document: EditorDocument,
-    definition: PropertyDefinition,
-    effectiveValue: JsonElement?,
-    editable: Boolean,
-) {
-    val value = effectiveValue?.jsonPrimitive?.booleanOrNull
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(
-            checked = value ?: false,
-            onCheckedChange = { checked -> state.propertyEditor.updateBoolean(definition.id, checked) },
-            enabled = editable,
-        )
-        Text(
-            if (value == true) {
-                stringResource(Res.string.editor_boolean_true)
-            } else {
-                stringResource(Res.string.editor_boolean_false)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (value != null && editable) {
-            MetadataInlineAction(
-                stringResource(Res.string.editor_action_remove),
-                enabled = true,
-            ) { state.propertyEditor.updateBoolean(definition.id, null) }
-        }
-    }
-}
+private fun JsonElement?.stringListContent(): List<String> = (this as? JsonArray)
+    ?.mapNotNull { element -> (element as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+    .orEmpty()
 
 /**
  * 渲染元数据值使用的紧凑输入表面。

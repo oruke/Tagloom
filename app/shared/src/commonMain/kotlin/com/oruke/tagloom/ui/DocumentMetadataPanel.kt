@@ -116,16 +116,19 @@ internal fun DocumentMetadataPanel(
                 definition.id == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID
             },
             onDismiss = { propertyDialog = null },
-            onConfirm = { name, type, optionInputMode, options, hierarchical, destination ->
+            onConfirm = { form ->
                 val definition = state.buildPropertyDefinitionDraft(
                     existing = request.existing,
-                    name = name,
-                    type = type,
-                    optionInputMode = optionInputMode,
-                    optionDrafts = options,
-                    hierarchical = hierarchical,
+                    name = form.name,
+                    type = form.type,
+                    optionInputMode = form.optionInputMode,
+                    optionDrafts = form.options,
+                    hierarchical = form.hierarchical,
+                    cascaderLeafOnly = form.cascaderLeafOnly,
+                    relationTargetTagId = form.relationTargetTagId,
+                    relationMultiple = form.relationMultiple,
                 )
-                onSavePropertyDefinition(definition, destination)
+                onSavePropertyDefinition(definition, form.destination)
                 propertyDialog = null
             },
         )

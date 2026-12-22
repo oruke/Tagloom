@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +29,8 @@ import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyOptionInputMode
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.TagDefinition
+import com.oruke.tagloom.core.model.TagId
+import com.oruke.tagloom.core.workspace.LinkNoteSchemas
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.PropertyOptionDraft
 import com.oruke.tagloom.editor.requiresPropertyOptions
@@ -47,15 +49,39 @@ internal data class PropertyDialogRequest(
 )
 
 /**
- * 渲染属性名称、类型和逐项稳定选项编辑对话框。
+ * 承载属性定义对话框确认后提交的全部 schema 配置项。
+ */
+internal data class PropertyDefinitionFormSubmission(
+    /** 用户输入的属性名称。 */
+    val name: String,
+    /** 协议属性类型。 */
+    val type: String,
+    /** 选项类属性的输入模式。 */
+    val optionInputMode: PropertyOptionInputMode,
+    /** 选项类属性的有序草稿列表。 */
+    val options: List<PropertyOptionDraft>,
+    /** 是否启用层级树（单选层级或级联属性）。 */
+    val hierarchical: Boolean,
+    /** 级联属性是否仅允许选择末级叶子节点。 */
+    val cascaderLeafOnly: Boolean,
+    /** 关系属性限定的目标笔记类型 ID；为空表示任意笔记。 */
+    val relationTargetTagId: TagId?,
+    /** 关系属性是否允许关联多篇笔记。 */
+    val relationMultiple: Boolean,
+    /** 新属性创建落点。 */
+    val destination: PropertyDefinitionDestination,
+)
+
+/**
+ * 渲染属性名称、类型、层级/级联选项、关系约束和创建落点编辑对话框。
  *
  * 选项以独立草稿保留既有 ID，因此新增、重命名或移除一个选项不会改变其他选项的身份。
  *
  * @param request 既有定义或新建初始名称。
- * @param tagDefinitions 可接收新属性 schema 的对象类型。
- * @param onDismiss 取消编辑。
- * @param onConfirm 提交名称、类型、选项输入模式、有序选项草稿和创建目标。
+ * @param tagDefinitions 可接收新属性 schema 或作为关系目标约束的对象类型目录。
  * @param fixedDestination 宿主固定的创建目标；指定时不显示无关目标选择。
+ * @param onDismiss 取消编辑。
+ * @param onConfirm 提交完整表单配置。
  */
 @Composable
 internal fun PropertyDefinitionDialog(
@@ -63,14 +89,7 @@ internal fun PropertyDefinitionDialog(
     tagDefinitions: List<TagDefinition>,
     fixedDestination: PropertyDefinitionDestination? = null,
     onDismiss: () -> Unit,
-    onConfirm: (
-        String,
-        String,
-        PropertyOptionInputMode,
-        List<PropertyOptionDraft>,
-        Boolean,
-        PropertyDefinitionDestination,
-    ) -> Unit,
+    onConfirm: (PropertyDefinitionFormSubmission) -> Unit,
 ) {
     var name by remember(request) { mutableStateOf(request.initialName) }
     var type by remember(request) { mutableStateOf(request.existing?.type ?: PropertyTypes.TEXT) }
@@ -82,14 +101,22 @@ internal fun PropertyDefinitionDialog(
     }
     var typeMenuOpen by remember(request) { mutableStateOf(false) }
     var hierarchical by remember(request) { mutableStateOf(request.existing?.hierarchical == true) }
+    var cascaderLeafOnly by remember(request) { mutableStateOf(request.existing?.cascaderLeafOnly == true) }
+    var relationTargetTagId by remember(request) { mutableStateOf(request.existing?.relationTargetTagId) }
+    var relationMultiple by remember(request) { mutableStateOf(request.existing?.relationMultiple ?: true) }
     var draftSequence by remember(request) { mutableStateOf(0) }
     var creationScope by remember(request) { mutableStateOf(PropertyCreationScope.CURRENT_NOTE) }
     var selectedTagId by remember(request, tagDefinitions) { mutableStateOf(tagDefinitions.firstOrNull()?.id) }
-    val normalizedLabels = optionDrafts.map { option -> (if (hierarchical) option.parentOptionId.orEmpty() + "\u0000" else "") + option.label.trim().lowercase() }
+
+    val effectiveHierarchical = type == PropertyTypes.CASCADER || (type == PropertyTypes.SELECT && hierarchical)
+    val effectiveInputMode = if (type == PropertyTypes.CASCADER) PropertyOptionInputMode.FIXED else optionInputMode
+    val normalizedLabels = optionDrafts.map { option ->
+        (if (effectiveHierarchical) option.parentOptionId.orEmpty() + "\u0000" else "") + option.label.trim().lowercase()
+    }
     val hasBlankOption = optionDrafts.any { it.label.trim().isEmpty() }
     val hasDuplicateOption = normalizedLabels.distinct().size != normalizedLabels.size
     val optionsValid = !type.requiresPropertyOptions() || (
-        (optionInputMode == PropertyOptionInputMode.FREE || optionDrafts.isNotEmpty()) &&
+        (effectiveInputMode == PropertyOptionInputMode.FREE || optionDrafts.isNotEmpty()) &&
             !hasBlankOption && !hasDuplicateOption
         )
     val nextOptionLabel = nextOptionLabel(optionDrafts)
@@ -122,7 +149,13 @@ internal fun PropertyDefinitionDialog(
                     expanded = typeMenuOpen,
                     editable = request.existing == null,
                     onExpandedChange = { expanded -> typeMenuOpen = expanded },
-                    onTypeSelected = { selected -> type = selected },
+                    onTypeSelected = { selected ->
+                        type = selected
+                        if (selected == PropertyTypes.CASCADER) {
+                            hierarchical = true
+                            optionInputMode = PropertyOptionInputMode.FIXED
+                        }
+                    },
                 )
                 if (request.existing != null) {
                     Text(
@@ -132,21 +165,54 @@ internal fun PropertyDefinitionDialog(
                     )
                 }
                 if (type.requiresPropertyOptions()) {
-                    if (type == PropertyTypes.SELECT) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(hierarchical, { checked -> hierarchical = checked; if (!checked) optionDrafts = optionDrafts.map { it.copy(parentOptionId = null) } }, enabled = request.existing?.id != com.oruke.tagloom.core.workspace.LinkNoteSchemas.GROUP_ID)
-                        Text(stringResource(Res.string.option_hierarchical), style = MaterialTheme.typography.bodyMedium)
+                    if (type == PropertyTypes.SELECT) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = hierarchical,
+                                onCheckedChange = { checked ->
+                                    hierarchical = checked
+                                    if (!checked) optionDrafts = optionDrafts.map { it.copy(parentOptionId = null) }
+                                },
+                                enabled = request.existing?.id != LinkNoteSchemas.GROUP_ID,
+                            )
+                            Text(stringResource(Res.string.option_hierarchical), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
-                    PropertyOptionInputModePicker(
-                        mode = optionInputMode,
-                        onModeChange = { selected -> optionInputMode = selected },
-                    )
+                    if (type == PropertyTypes.CASCADER) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = cascaderLeafOnly,
+                                onCheckedChange = { cascaderLeafOnly = it },
+                            )
+                            Column {
+                                Text(
+                                    stringResource(Res.string.property_cascader_leaf_only),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    stringResource(Res.string.property_cascader_leaf_only_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        PropertyOptionInputModePicker(
+                            mode = optionInputMode,
+                            onModeChange = { selected -> optionInputMode = selected },
+                        )
+                    }
                     PropertyOptionDraftList(
                         options = optionDrafts,
-                        inputMode = optionInputMode,
+                        inputMode = effectiveInputMode,
                         hasBlankOption = hasBlankOption,
                         hasDuplicateOption = hasDuplicateOption,
-                        hierarchical = hierarchical && type == PropertyTypes.SELECT,
-                        onParentChange = { index, parent -> optionDrafts = optionDrafts.mapIndexed { position, option -> if (position == index) option.copy(parentOptionId = parent) else option } },
+                        hierarchical = effectiveHierarchical,
+                        onParentChange = { index, parent ->
+                            optionDrafts = optionDrafts.mapIndexed { position, option ->
+                                if (position == index) option.copy(parentOptionId = parent) else option
+                            }
+                        },
                         usedOptionIds = request.existing?.let { LocalPropertyOptionCatalog.current?.used(it.id) }.orEmpty(),
                         onLabelChange = { index, label ->
                             optionDrafts = optionDrafts.mapIndexed { currentIndex, option ->
@@ -163,6 +229,15 @@ internal fun PropertyDefinitionDialog(
                                 draftId = "draft-${draftSequence++}",
                             )
                         },
+                    )
+                }
+                if (type == PropertyTypes.RELATION) {
+                    RelationSchemaConfigSection(
+                        tagDefinitions = tagDefinitions,
+                        targetTagId = relationTargetTagId,
+                        multiple = relationMultiple,
+                        onTargetTagChange = { relationTargetTagId = it },
+                        onMultipleChange = { relationMultiple = it },
                     )
                 }
                 if (request.existing == null && fixedDestination == null) {
@@ -185,7 +260,19 @@ internal fun PropertyDefinitionDialog(
             }
             Button(
                 onClick = {
-                    onConfirm(name, type, optionInputMode, optionDrafts, hierarchical && type == PropertyTypes.SELECT, requireNotNull(destination))
+                    onConfirm(
+                        PropertyDefinitionFormSubmission(
+                            name = name,
+                            type = type,
+                            optionInputMode = effectiveInputMode,
+                            options = optionDrafts,
+                            hierarchical = effectiveHierarchical,
+                            cascaderLeafOnly = type == PropertyTypes.CASCADER && cascaderLeafOnly,
+                            relationTargetTagId = if (type == PropertyTypes.RELATION) relationTargetTagId else null,
+                            relationMultiple = if (type == PropertyTypes.RELATION) relationMultiple else true,
+                            destination = requireNotNull(destination),
+                        ),
+                    )
                 },
                 enabled = name.isNotBlank() && optionsValid && destination != null,
             ) {
@@ -198,6 +285,72 @@ internal fun PropertyDefinitionDialog(
             }
         },
     )
+}
+
+/**
+ * 渲染关系属性（`relation`）的目标笔记类型限定与多选开关。
+ *
+ * @param tagDefinitions 工作区可用笔记类型列表。
+ * @param targetTagId 当前限定的目标笔记类型 ID；为空表示允许关联任意笔记。
+ * @param multiple 是否允许关联多篇笔记。
+ * @param onTargetTagChange 更新目标笔记类型回调。
+ * @param onMultipleChange 更新单/多关联开关回调。
+ */
+@Composable
+private fun RelationSchemaConfigSection(
+    tagDefinitions: List<TagDefinition>,
+    targetTagId: TagId?,
+    multiple: Boolean,
+    onTargetTagChange: (TagId?) -> Unit,
+    onMultipleChange: (Boolean) -> Unit,
+) {
+    var targetMenuOpen by remember { mutableStateOf(false) }
+    val selectedName = targetTagId?.let { id -> tagDefinitions.firstOrNull { it.id == id }?.name }
+        ?: stringResource(Res.string.property_relation_any_type)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(Res.string.property_relation_target_type), style = MaterialTheme.typography.titleSmall)
+        Box {
+            OutlinedButton(onClick = { targetMenuOpen = true }) {
+                Text(selectedName)
+            }
+            TagloomDropdownMenu(expanded = targetMenuOpen, onDismissRequest = { targetMenuOpen = false }) {
+                TagloomMenuItem(
+                    text = stringResource(Res.string.property_relation_any_type),
+                    leadingIcon = if (targetTagId == null) {
+                        { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                    } else {
+                        null
+                    },
+                    selected = targetTagId == null,
+                    onClick = {
+                        onTargetTagChange(null)
+                        targetMenuOpen = false
+                    },
+                )
+                tagDefinitions.forEach { tag ->
+                    val selected = tag.id == targetTagId
+                    TagloomMenuItem(
+                        text = tag.name,
+                        leadingIcon = if (selected) {
+                            { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                        } else {
+                            null
+                        },
+                        selected = selected,
+                        onClick = {
+                            onTargetTagChange(tag.id)
+                            targetMenuOpen = false
+                        },
+                    )
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = multiple, onCheckedChange = onMultipleChange)
+            Text(stringResource(Res.string.property_relation_multiple), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 /**
@@ -267,9 +420,9 @@ private fun OptionInputModeChoice(
 private fun PropertyDestinationPicker(
     scope: PropertyCreationScope,
     tagDefinitions: List<TagDefinition>,
-    selectedTagId: com.oruke.tagloom.core.model.TagId?,
+    selectedTagId: TagId?,
     onScopeChange: (PropertyCreationScope) -> Unit,
-    onTagChange: (com.oruke.tagloom.core.model.TagId) -> Unit,
+    onTagChange: (TagId) -> Unit,
 ) {
     var tagMenuOpen by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -299,7 +452,9 @@ private fun PropertyDestinationPicker(
                             text = definition.name,
                             leadingIcon = if (selected) {
                                 { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-                            } else null,
+                            } else {
+                                null
+                            },
                             selected = selected,
                             onClick = {
                                 onTagChange(definition.id)
@@ -380,8 +535,10 @@ private fun PropertyDefinitionDestination?.confirmLabel(
 private enum class PropertyCreationScope {
     /** 只绑定当前笔记。 */
     CURRENT_NOTE,
+
     /** 绑定一个对象类型。 */
     TAG,
+
     /** 仅进入工作区属性目录。 */
     WORKSPACE,
 }
@@ -420,7 +577,9 @@ private fun PropertyTypePicker(
                     text = candidate.localizedDisplayName(),
                     leadingIcon = if (selected) {
                         { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-                    } else null,
+                    } else {
+                        null
+                    },
                     selected = selected,
                     onClick = {
                         onTypeSelected(candidate)
@@ -431,16 +590,3 @@ private fun PropertyTypePicker(
         }
     }
 }
-
-/** 编辑器当前提供完整值输入的属性类型。 */
-private val EDITABLE_PROPERTY_TYPES: List<String> = listOf(
-    PropertyTypes.TEXT,
-    PropertyTypes.NUMBER,
-    PropertyTypes.BOOLEAN,
-    PropertyTypes.DATE,
-    PropertyTypes.DATETIME,
-    PropertyTypes.SELECT,
-    PropertyTypes.MULTI_SELECT,
-    PropertyTypes.URL,
-    PropertyTypes.EMAIL,
-)

@@ -36,8 +36,11 @@ object BaseTableColumnTypes {
     /** UTC 或带偏移量的 ISO 日期时间。 */
     const val DATETIME: String = "datetime"
 
+    /** 不含日期与时区的本地时间（`HH:mm` 或 `HH:mm:ss`）。 */
+    const val TIME: String = "time"
+
     /** 当前客户端能够安全编辑的列类型集合。 */
-    val EDITABLE: Set<String> = setOf(TEXT, NUMBER, BOOLEAN, DATE, DATETIME)
+    val EDITABLE: Set<String> = setOf(TEXT, NUMBER, BOOLEAN, DATE, DATETIME, TIME)
 }
 
 /**
@@ -128,11 +131,12 @@ data class BaseTableScalarCell(
     }
 
     companion object {
-        /** 使用规范文本承载的首版标量类型。 */
+        /** 使用规范文本承载的标量类型。 */
         val SCALAR_TYPES: Set<String> = setOf(
             BaseTableColumnTypes.NUMBER,
             BaseTableColumnTypes.DATE,
             BaseTableColumnTypes.DATETIME,
+            BaseTableColumnTypes.TIME,
         )
     }
 }
@@ -210,6 +214,7 @@ object BaseTableCellSerializer : KSerializer<BaseTableCell> {
             BaseTableColumnTypes.NUMBER,
             BaseTableColumnTypes.DATE,
             BaseTableColumnTypes.DATETIME,
+            BaseTableColumnTypes.TIME,
             -> BaseTableScalarCell(type, requireNotNull(raw["value"]) { "标量单元格缺少 value" }.jsonPrimitive.content)
             BaseTableColumnTypes.BOOLEAN -> BaseTableBooleanCell(
                 requireNotNull(raw["value"]) { "布尔单元格缺少 value" }.jsonPrimitive.boolean,
@@ -437,17 +442,12 @@ object BaseTableValidator {
      */
     private fun validScalar(cell: BaseTableScalarCell): Boolean = when (cell.type) {
         BaseTableColumnTypes.NUMBER -> NUMBER_PATTERN.matches(cell.value)
-        BaseTableColumnTypes.DATE -> DATE_PATTERN.matches(cell.value)
-        BaseTableColumnTypes.DATETIME -> DATETIME_PATTERN.matches(cell.value)
+        BaseTableColumnTypes.DATE -> com.oruke.tagloom.core.domain.property.PropertyValueValidator.acceptsDate(cell.value)
+        BaseTableColumnTypes.DATETIME -> com.oruke.tagloom.core.domain.property.PropertyValueValidator.acceptsDateTime(cell.value)
+        BaseTableColumnTypes.TIME -> com.oruke.tagloom.core.domain.property.PropertyValueValidator.acceptsTime(cell.value)
         else -> false
     }
 
     /** 不使用指数或 Locale 分隔符的十进制文本。 */
     private val NUMBER_PATTERN: Regex = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?")
-
-    /** `YYYY-MM-DD` 日期文本。 */
-    private val DATE_PATTERN: Regex = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
-
-    /** 带秒和 UTC/偏移的 ISO 日期时间文本。 */
-    private val DATETIME_PATTERN: Regex = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
 }

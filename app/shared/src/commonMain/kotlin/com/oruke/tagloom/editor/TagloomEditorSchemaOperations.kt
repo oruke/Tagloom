@@ -93,22 +93,42 @@ internal fun TagloomEditorState.buildPropertyDefinitionDraft(
     optionInputMode: PropertyOptionInputMode = existing?.optionInputMode ?: PropertyOptionInputMode.FIXED,
     optionDrafts: List<PropertyOptionDraft>,
     hierarchical: Boolean = existing?.hierarchical ?: false,
+    cascaderLeafOnly: Boolean = existing?.cascaderLeafOnly ?: false,
+    relationTargetTagId: TagId? = existing?.relationTargetTagId,
+    relationMultiple: Boolean = existing?.relationMultiple ?: true,
 ): PropertyDefinition {
     val normalizedName = name.trim()
     require(normalizedName.isNotEmpty()) { "属性名称不能为空" }
     require(existing == null || existing.type == type) { "已有属性类型不能直接修改" }
 
-    val normalizedMode = if (type.requiresPropertyOptions()) optionInputMode else PropertyOptionInputMode.FIXED
-    val normalizedOptions = if (type.requiresPropertyOptions()) {
-        normalizePropertyOptionDrafts(optionDrafts, normalizedMode, hierarchical)
+    val supportsOptions = type.requiresPropertyOptions()
+    val normalizedHierarchical = when (type) {
+        PropertyTypes.CASCADER -> true
+        PropertyTypes.SELECT -> hierarchical
+        else -> false
+    }
+    val normalizedMode = if (type == PropertyTypes.SELECT || type == PropertyTypes.MULTI_SELECT) {
+        optionInputMode
+    } else {
+        PropertyOptionInputMode.FIXED
+    }
+    val normalizedOptions = if (supportsOptions) {
+        normalizePropertyOptionDrafts(optionDrafts, normalizedMode, normalizedHierarchical)
     } else {
         emptyList()
     }
+    val normalizedLeafOnly = type == PropertyTypes.CASCADER && cascaderLeafOnly
+    val normalizedTargetTag = if (type == PropertyTypes.RELATION) relationTargetTagId else null
+    val normalizedRelationMultiple = if (type == PropertyTypes.RELATION) relationMultiple else true
+
     return existing?.copy(
         name = normalizedName,
         options = normalizedOptions,
         optionInputMode = normalizedMode,
-        hierarchical = hierarchical,
+        hierarchical = normalizedHierarchical,
+        cascaderLeafOnly = normalizedLeafOnly,
+        relationTargetTagId = normalizedTargetTag,
+        relationMultiple = normalizedRelationMultiple,
     )
         ?: PropertyDefinition(
             id = PropertyId(createEditorId("property")),
@@ -116,17 +136,20 @@ internal fun TagloomEditorState.buildPropertyDefinitionDraft(
             type = type,
             options = normalizedOptions,
             optionInputMode = normalizedMode,
-            hierarchical = hierarchical,
+            hierarchical = normalizedHierarchical,
+            cascaderLeafOnly = normalizedLeafOnly,
+            relationTargetTagId = normalizedTargetTag,
+            relationMultiple = normalizedRelationMultiple,
         )
 }
 
 /**
  * 判断属性类型是否必须携带稳定选项 schema。
  *
- * @return select 或 multi-select 时为 true。
+ * @return `select`、`multi-select` 或 `cascader` 时为 true。
  */
 internal fun String.requiresPropertyOptions(): Boolean =
-    this == PropertyTypes.SELECT || this == PropertyTypes.MULTI_SELECT
+    this == PropertyTypes.SELECT || this == PropertyTypes.MULTI_SELECT || this == PropertyTypes.CASCADER
 
 /**
  * 校验属性选项名称并把 UI 草稿转换为协议模型。

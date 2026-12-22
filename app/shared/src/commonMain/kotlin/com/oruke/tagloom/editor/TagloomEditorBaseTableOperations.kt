@@ -279,7 +279,8 @@ fun TagloomEditorState.updateBaseTableCellText(
         }
         column.type == BaseTableColumnTypes.NUMBER ||
             column.type == BaseTableColumnTypes.DATE ||
-            column.type == BaseTableColumnTypes.DATETIME -> BaseTableScalarCell(column.type, value)
+            column.type == BaseTableColumnTypes.DATETIME ||
+            column.type == BaseTableColumnTypes.TIME -> BaseTableScalarCell(column.type, value)
         else -> throw IllegalArgumentException("当前列不能使用文本输入")
     }
     BaseTableEditor.setCell(content, rowId, columnId, cell)

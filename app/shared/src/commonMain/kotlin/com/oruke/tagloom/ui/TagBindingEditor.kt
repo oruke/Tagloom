@@ -229,11 +229,36 @@ private fun DefaultValueInput(
     onChange: (TagPropertyBindingDraft) -> Unit,
 ) {
     when (definition.type) {
-        PropertyTypes.DATE, PropertyTypes.DATETIME -> TemporalValueField(
+        PropertyTypes.DATE, PropertyTypes.DATETIME, PropertyTypes.TIME -> TemporalValueField(
             value = draft.defaultValueText,
-            dateOnly = definition.type == PropertyTypes.DATE,
+            kind = when (definition.type) {
+                PropertyTypes.DATE -> com.oruke.tagloom.time.TemporalKind.DATE
+                PropertyTypes.TIME -> com.oruke.tagloom.time.TemporalKind.TIME
+                else -> com.oruke.tagloom.time.TemporalKind.DATETIME
+            },
             editable = enabled,
+            variant = PropertyFieldVariant.BINDING_DEFAULT,
             onCommit = { onChange(draft.copy(defaultValueText = it)) },
+        )
+        PropertyTypes.CASCADER -> CascaderValueField(
+            definition = definition,
+            selectedId = draft.defaultValueText.ifBlank { null },
+            editable = enabled,
+            state = null,
+            variant = PropertyFieldVariant.BINDING_DEFAULT,
+            onCommit = { nextId -> onChange(draft.copy(defaultValueText = nextId.orEmpty())) },
+        )
+        PropertyTypes.RATING -> RatingStarControl(
+            rating = draft.defaultValueText.trim().toIntOrNull(),
+            editable = enabled,
+            variant = PropertyFieldVariant.BINDING_DEFAULT,
+            onChange = { next -> onChange(draft.copy(defaultValueText = next?.toString().orEmpty())) },
+        )
+        PropertyTypes.PROGRESS -> ProgressBarControl(
+            percent = draft.defaultValueText.trim().toIntOrNull(),
+            editable = enabled,
+            variant = PropertyFieldVariant.BINDING_DEFAULT,
+            onChange = { next -> onChange(draft.copy(defaultValueText = next?.toString().orEmpty())) },
         )
         PropertyTypes.SELECT -> {
             var menuOpen by remember(draft.propertyId) { mutableStateOf(false) }

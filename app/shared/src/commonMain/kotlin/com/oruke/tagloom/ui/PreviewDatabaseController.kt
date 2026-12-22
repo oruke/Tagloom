@@ -273,6 +273,15 @@ internal class PreviewDatabaseController(
     override fun tagDefinitions(): List<TagDefinition> = editorState.tagDefinitions.toList()
 
     /**
+     * 返回预览工作区可供 relation 关系属性选择的笔记摘要目录。
+     *
+     * @return 预览笔记候选列表。
+     */
+    override fun relationCandidates(): List<RelationNoteOption> = editorState.documents.map { document ->
+        RelationNoteOption(document.id, document.note.title, document.note.directTagIds)
+    }
+
+    /**
      * 在预览文档中更新标题或属性值。
      *
      * @param noteId 目标 Note ID。

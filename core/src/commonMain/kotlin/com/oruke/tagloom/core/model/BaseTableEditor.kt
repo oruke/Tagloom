@@ -303,6 +303,7 @@ object BaseTableEditor {
             BaseTableColumnTypes.NUMBER,
             BaseTableColumnTypes.DATE,
             BaseTableColumnTypes.DATETIME,
+            BaseTableColumnTypes.TIME,
             -> BaseTableScalarCell(targetType, text).takeIf { candidate ->
                 val probe = BaseTableBlockContent(
                     columns = listOf(BaseTableColumn(BaseTableColumnId("probe-column"), orderKey(0), RichText(), targetType)),

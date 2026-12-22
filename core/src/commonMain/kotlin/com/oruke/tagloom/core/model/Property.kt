@@ -22,11 +22,17 @@ object PropertyTypes {
     /** UTC 或带偏移量的日期时间。 */
     const val DATETIME: String = "datetime"
 
+    /** 不含日期与时区的本地时间（`HH:mm` 或 `HH:mm:ss`）。 */
+    const val TIME: String = "time"
+
     /** 单选选项。 */
     const val SELECT: String = "select"
 
     /** 多选选项。 */
     const val MULTI_SELECT: String = "multi-select"
+
+    /** 多级级联单选（复用 `PropertyOption` 树，仅存稳定节点 ID）。 */
+    const val CASCADER: String = "cascader"
 
     /** URL。 */
     const val URL: String = "url"
@@ -36,6 +42,12 @@ object PropertyTypes {
 
     /** 指向其他笔记的关系。 */
     const val RELATION: String = "relation"
+
+    /** 1–5 整数星级评分。 */
+    const val RATING: String = "rating"
+
+    /** 0–100 整数百分比进度。 */
+    const val PROGRESS: String = "progress"
 
     /** 指向加密附件的文件属性。 */
     const val FILE: String = "file"
@@ -120,7 +132,7 @@ data class PropertyDefinition(
     val name: String,
     /** 属性类型；未知类型必须原样保留。 */
     val type: String,
-    /** select 类属性的稳定选项列表。 */
+    /** select、multi-select 或 cascader 属性的稳定选项列表。 */
     val options: List<PropertyOption> = emptyList(),
     /** select 类属性采用固定选项还是允许输入创建。 */
     val optionInputMode: PropertyOptionInputMode = PropertyOptionInputMode.FIXED,
@@ -128,8 +140,14 @@ data class PropertyDefinition(
     val defaultStyle: PropertyStyle = PropertyStyle(),
     /** formula 属性使用的表达式；其他类型为空。 */
     val formulaExpression: String? = null,
-    /** 单选目录是否按父子关系展示；旧定义保持平铺。 */
+    /** 单选目录是否按父子关系展示；级联类型默认启用树形结构，旧定义保持平铺。 */
     val hierarchical: Boolean = false,
+    /** 级联属性是否仅允许选择无子节点的末级叶子；默认 false 允许选任意层级。 */
+    val cascaderLeafOnly: Boolean = false,
+    /** 关系属性可选的目标笔记类型限定；为空表示可关联工作区任意笔记。 */
+    val relationTargetTagId: TagId? = null,
+    /** 关系属性是否允许关联多篇笔记；默认 true 支持多选关联。 */
+    val relationMultiple: Boolean = true,
 ) {
     init {
         require(name.isNotBlank()) { "属性名称不能为空" }
@@ -137,8 +155,20 @@ data class PropertyDefinition(
         require(options.map(PropertyOption::id).distinct().size == options.size) {
             "属性选项 ID 不能重复"
         }
-        PropertyOptionTree.validate(options, hierarchical)
-        require(!hierarchical || type == PropertyTypes.SELECT) { "只有单选属性支持层级目录" }
+        val treeEnabled = hierarchical || type == PropertyTypes.CASCADER
+        PropertyOptionTree.validate(options, treeEnabled)
+        require(!hierarchical || type == PropertyTypes.SELECT || type == PropertyTypes.CASCADER) {
+            "只有单选与级联属性支持层级目录"
+        }
+        require(!cascaderLeafOnly || type == PropertyTypes.CASCADER) {
+            "只有级联属性支持仅选择末级叶子约束"
+        }
+        require(relationTargetTagId == null || type == PropertyTypes.RELATION) {
+            "只有关联属性支持限定目标笔记类型"
+        }
+        require(relationMultiple || type == PropertyTypes.RELATION) {
+            "只有关联属性支持单选限制"
+        }
         require(type == PropertyTypes.SELECT || type == PropertyTypes.MULTI_SELECT || optionInputMode == PropertyOptionInputMode.FIXED) {
             "只有单选和多选属性可以启用自由选项"
         }

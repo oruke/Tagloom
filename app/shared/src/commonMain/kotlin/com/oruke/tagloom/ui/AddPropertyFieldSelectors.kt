@@ -46,7 +46,7 @@ internal fun PropertyTypeSelector(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            CREATE_PROPERTY_TYPES.forEach { type ->
+            EDITABLE_PROPERTY_TYPES.forEach { type ->
                 val selected = type == value
                 TagloomMenuItem(
                     text = type.localizedDisplayName(),
@@ -183,18 +183,58 @@ private fun PopoverSelectValue(
     }
 }
 
-/** 编辑器允许从渐进式浮层创建的基础属性类型。 */
-private val CREATE_PROPERTY_TYPES: List<String> = listOf(
-    PropertyTypes.TEXT,
-    PropertyTypes.NUMBER,
-    PropertyTypes.BOOLEAN,
-    PropertyTypes.DATE,
-    PropertyTypes.DATETIME,
-    PropertyTypes.SELECT,
-    PropertyTypes.MULTI_SELECT,
-    PropertyTypes.URL,
-    PropertyTypes.EMAIL,
-)
+/**
+ * 渲染关系属性在渐进式浮层中的目标笔记类型选择器。
+ *
+ * @param state 当前工作区标签目录。
+ * @param value 当前选中的目标笔记类型 ID；为空表示任意笔记。
+ * @param onValueChange 选择更新回调。
+ */
+@Composable
+internal fun RelationTargetTagSelector(
+    state: TagloomEditorState,
+    value: com.oruke.tagloom.core.model.TagId?,
+    onValueChange: (com.oruke.tagloom.core.model.TagId?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val candidates = state.tagDefinitions.filterNot { it.id == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID }
+    val label = value?.let { id -> candidates.firstOrNull { it.id == id }?.name }
+        ?: stringResource(Res.string.property_relation_any_type)
+    Box {
+        PopoverSelectValue(label) { expanded = true }
+        TagloomDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            TagloomMenuItem(
+                text = stringResource(Res.string.property_relation_any_type),
+                leadingIcon = if (value == null) {
+                    { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                } else {
+                    null
+                },
+                selected = value == null,
+                onClick = {
+                    expanded = false
+                    onValueChange(null)
+                },
+            )
+            candidates.forEach { tag ->
+                val selected = tag.id == value
+                TagloomMenuItem(
+                    text = tag.name,
+                    leadingIcon = if (selected) {
+                        { Text("✓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                    } else {
+                        null
+                    },
+                    selected = selected,
+                    onClick = {
+                        expanded = false
+                        onValueChange(tag.id)
+                    },
+                )
+            }
+        }
+    }
+}
 
 /**
  * 返回选项输入模式在当前 Locale 下的展示名称。

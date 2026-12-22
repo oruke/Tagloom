@@ -1,8 +1,10 @@
 package com.oruke.tagloom.editor
 
+import com.oruke.tagloom.core.domain.property.PropertyValueValidator
 import com.oruke.tagloom.core.model.DefaultValuePolicy
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
+import com.oruke.tagloom.core.model.PropertyOptionTree
 import com.oruke.tagloom.core.model.PropertyStyle
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.TagPropertyBinding
@@ -13,6 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -101,16 +104,23 @@ internal fun TagPropertyBindingDraft.toConfirmedBinding(
 private fun JsonElement?.toEditorText(definition: PropertyDefinition): String {
     if (this == null) return ""
     return when (definition.type) {
-        PropertyTypes.MULTI_SELECT -> runCatching {
+        PropertyTypes.MULTI_SELECT,
+        PropertyTypes.RELATION,
+        -> runCatching {
             jsonArray.mapNotNull { element -> element.jsonPrimitive.contentOrNull }.joinToString(",")
         }.getOrDefault(toString())
 
         PropertyTypes.BOOLEAN -> jsonPrimitive.booleanOrNull?.toString().orEmpty()
+        PropertyTypes.RATING,
+        PropertyTypes.PROGRESS,
+        -> jsonPrimitive.intOrNull?.toString().orEmpty()
         PropertyTypes.NUMBER -> jsonPrimitive.doubleOrNull?.toString().orEmpty()
         PropertyTypes.TEXT,
         PropertyTypes.DATE,
         PropertyTypes.DATETIME,
+        PropertyTypes.TIME,
         PropertyTypes.SELECT,
+        PropertyTypes.CASCADER,
         PropertyTypes.URL,
         PropertyTypes.EMAIL,
         -> jsonPrimitive.contentOrNull.orEmpty()
@@ -139,6 +149,18 @@ private fun parseDefaultValue(
             JsonPrimitive(number)
         }
 
+        PropertyTypes.RATING -> {
+            val stars = value.toIntOrNull()
+            require(stars != null && stars in 1..5) { "${definition.name} 的默认评分必须是 1 到 5 的整数" }
+            JsonPrimitive(stars)
+        }
+
+        PropertyTypes.PROGRESS -> {
+            val percent = value.toIntOrNull()
+            require(percent != null && percent in 0..100) { "${definition.name} 的默认进度必须是 0 到 100 的整数" }
+            JsonPrimitive(percent)
+        }
+
         PropertyTypes.BOOLEAN -> when (value.lowercase()) {
             "true", "是" -> JsonPrimitive(true)
             "false", "否" -> JsonPrimitive(false)
@@ -146,12 +168,30 @@ private fun parseDefaultValue(
         }
 
         PropertyTypes.DATE -> {
-            require(ISO_DATE_PATTERN.matches(value)) { "${definition.name} 的默认日期必须使用 YYYY-MM-DD" }
+            require(PropertyValueValidator.acceptsDate(value)) { "${definition.name} 的默认日期必须使用合法的 YYYY-MM-DD" }
+            JsonPrimitive(value)
+        }
+
+        PropertyTypes.DATETIME -> {
+            require(PropertyValueValidator.acceptsDateTime(value)) { "${definition.name} 的默认日期时间必须为带时区的 ISO-8601" }
+            JsonPrimitive(value)
+        }
+
+        PropertyTypes.TIME -> {
+            require(PropertyValueValidator.acceptsTime(value)) { "${definition.name} 的默认时间必须使用合法的 HH:mm 或 HH:mm:ss" }
             JsonPrimitive(value)
         }
 
         PropertyTypes.SELECT -> {
             require(definition.options.any { option -> option.id == value }) { "${definition.name} 的默认选项不存在" }
+            JsonPrimitive(value)
+        }
+
+        PropertyTypes.CASCADER -> {
+            require(definition.options.any { option -> option.id == value }) { "${definition.name} 的默认级联选项不存在" }
+            require(!definition.cascaderLeafOnly || PropertyOptionTree.isLeaf(definition.options, value)) {
+                "${definition.name} 仅允许选择末级叶子选项"
+            }
             JsonPrimitive(value)
         }
 
@@ -163,8 +203,13 @@ private fun parseDefaultValue(
             JsonArray(ids.map(::JsonPrimitive))
         }
 
+        PropertyTypes.RELATION -> {
+            val ids = value.split(',').map(String::trim).filter(String::isNotEmpty).distinct()
+            require(definition.relationMultiple || ids.size <= 1) { "${definition.name} 仅允许关联单篇笔记" }
+            JsonArray(ids.map(::JsonPrimitive))
+        }
+
         PropertyTypes.TEXT,
-        PropertyTypes.DATETIME,
         PropertyTypes.URL,
         PropertyTypes.EMAIL,
         -> JsonPrimitive(value)
@@ -173,6 +218,3 @@ private fun parseDefaultValue(
             .getOrElse { throw IllegalArgumentException("${definition.name} 的默认值必须是合法 JSON") }
     }
 }
-
-/** 日期属性默认值使用的最小稳定格式。 */
-private val ISO_DATE_PATTERN: Regex = Regex("\\d{4}-\\d{2}-\\d{2}")

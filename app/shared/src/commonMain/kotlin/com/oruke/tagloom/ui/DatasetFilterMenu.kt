@@ -35,10 +35,12 @@ import com.oruke.tagloom.core.model.FieldRefKinds
 import com.oruke.tagloom.core.model.FilterExpr
 import com.oruke.tagloom.core.model.FilterExprKinds
 import com.oruke.tagloom.core.model.PropertyDefinition
+import com.oruke.tagloom.core.model.PropertyOptionTree
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.QueryPredicateOperators
 import com.oruke.tagloom.core.model.SystemFieldNames
 import com.oruke.tagloom.core.model.ViewDefinition
+import com.oruke.tagloom.time.TemporalKind
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.compose.resources.stringResource
@@ -49,16 +51,19 @@ import tagloom.app.shared.generated.resources.database_filter_contains
 import tagloom.app.shared.generated.resources.database_filter_contains_any
 import tagloom.app.shared.generated.resources.database_filter_eq
 import tagloom.app.shared.generated.resources.database_filter_gt
+import tagloom.app.shared.generated.resources.database_filter_is_descendant_of
 import tagloom.app.shared.generated.resources.database_filter_is_empty
 import tagloom.app.shared.generated.resources.database_filter_is_not_empty
 import tagloom.app.shared.generated.resources.database_filter_lt
 import tagloom.app.shared.generated.resources.database_filter_ne
 import tagloom.app.shared.generated.resources.database_filter_scope
+import tagloom.app.shared.generated.resources.database_filter_select_note
 import tagloom.app.shared.generated.resources.database_filter_select_option
 import tagloom.app.shared.generated.resources.database_filter_title
 import tagloom.app.shared.generated.resources.database_filter_value
 import tagloom.app.shared.generated.resources.database_system_title
 import tagloom.app.shared.generated.resources.editor_action_apply
+import tagloom.app.shared.generated.resources.editor_new_note_title
 import tagloom.app.shared.generated.resources.workspace_action_cancel
 import tagloom.app.shared.generated.resources.editor_action_clear
 
@@ -169,14 +174,57 @@ private fun DatasetFilterEditor(
             onSelect = { selected -> operator = selected },
         )
         if (operator !in setOf(QueryPredicateOperators.IS_EMPTY, QueryPredicateOperators.IS_NOT_EMPTY)) {
-            if (selectedProperty?.type in setOf(PropertyTypes.SELECT, PropertyTypes.MULTI_SELECT)) {
-                DatasetChoiceButton(
-                    label = selectedProperty?.options.orEmpty().firstOrNull { option -> option.id == value }?.label ?: stringResource(Res.string.database_filter_select_option),
-                    choices = selectedProperty?.options.orEmpty().map { option -> option.id to option.label },
-                    onSelect = { selected -> value = selected },
-                )
-            } else {
-                DatasetFilterValueField(value = value, onValueChange = { updated -> value = updated })
+            when (selectedProperty?.type) {
+                PropertyTypes.SELECT, PropertyTypes.MULTI_SELECT -> {
+                    val usePath = selectedProperty.hierarchical
+                    DatasetChoiceButton(
+                        label = selectedProperty.options.firstOrNull { option -> option.id == value }?.let { option ->
+                            if (usePath) PropertyOptionTree.label(selectedProperty.options, option.id) else option.label
+                        } ?: stringResource(Res.string.database_filter_select_option),
+                        choices = selectedProperty.options.map { option ->
+                            option.id to if (usePath) PropertyOptionTree.label(selectedProperty.options, option.id) else option.label
+                        },
+                        onSelect = { selected -> value = selected },
+                    )
+                }
+
+                PropertyTypes.CASCADER -> {
+                    DatasetChoiceButton(
+                        label = PropertyOptionTree.label(selectedProperty.options, value.ifBlank { null })
+                            .ifBlank { stringResource(Res.string.database_filter_select_option) },
+                        choices = selectedProperty.options.map { option ->
+                            option.id to PropertyOptionTree.label(selectedProperty.options, option.id)
+                        },
+                        onSelect = { selected -> value = selected },
+                    )
+                }
+
+                PropertyTypes.RELATION -> {
+                    val relationNotes = controller.relationCandidates()
+                    val untitled = stringResource(Res.string.editor_new_note_title)
+                    DatasetChoiceButton(
+                        label = relationNotes.firstOrNull { it.id.value == value }?.title?.ifBlank { untitled }
+                            ?: stringResource(Res.string.database_filter_select_note),
+                        choices = relationNotes.map { note -> note.id.value to note.title.ifBlank { untitled } },
+                        onSelect = { selected -> value = selected },
+                    )
+                }
+
+                PropertyTypes.DATE, PropertyTypes.DATETIME, PropertyTypes.TIME -> {
+                    TemporalValueField(
+                        value = value,
+                        kind = when (selectedProperty.type) {
+                            PropertyTypes.DATE -> TemporalKind.DATE
+                            PropertyTypes.TIME -> TemporalKind.TIME
+                            else -> TemporalKind.DATETIME
+                        },
+                        editable = true,
+                        variant = PropertyFieldVariant.BINDING_DEFAULT,
+                        onCommit = { updated -> value = updated },
+                    )
+                }
+
+                else -> DatasetFilterValueField(value = value, onValueChange = { updated -> value = updated })
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -192,14 +240,16 @@ private fun DatasetFilterEditor(
             TextButton(
                 enabled = operator in setOf(QueryPredicateOperators.IS_EMPTY, QueryPredicateOperators.IS_NOT_EMPTY) || value.isNotBlank(),
                 onClick = {
+                    val encodedPrimitive = encodeFilterPrimitive(value, selectedProperty?.type)
                     val expr = FilterExpr(
                         kind = FilterExprKinds.PREDICATE,
                         field = field,
                         operator = operator,
-                        value = value.takeIf { operator !in setOf(QueryPredicateOperators.IS_EMPTY, QueryPredicateOperators.IS_NOT_EMPTY) }
-                            ?.let(::JsonPrimitive),
+                        value = encodedPrimitive.takeIf {
+                            operator !in setOf(QueryPredicateOperators.IS_EMPTY, QueryPredicateOperators.IS_NOT_EMPTY)
+                        },
                         values = if (operator in setOf(QueryPredicateOperators.IN, QueryPredicateOperators.CONTAINS_ANY)) {
-                            listOf(JsonPrimitive(value))
+                            listOf(encodedPrimitive)
                         } else {
                             emptyList()
                         },
@@ -338,37 +388,75 @@ private fun defaultDatasetFilterOperator(
     properties: List<PropertyDefinition>,
 ): String = when (properties.firstOrNull { property -> property.id == field.propertyId }?.type) {
     PropertyTypes.SELECT -> QueryPredicateOperators.EQ
-    PropertyTypes.MULTI_SELECT -> QueryPredicateOperators.CONTAINS_ANY
+    PropertyTypes.CASCADER -> QueryPredicateOperators.IS_DESCENDANT_OF
+    PropertyTypes.MULTI_SELECT, PropertyTypes.RELATION -> QueryPredicateOperators.CONTAINS_ANY
+    PropertyTypes.NUMBER, PropertyTypes.RATING, PropertyTypes.PROGRESS,
+    PropertyTypes.DATE, PropertyTypes.DATETIME, PropertyTypes.TIME,
+    -> QueryPredicateOperators.EQ
     else -> QueryPredicateOperators.CONTAINS
 }
 
 /**
- * 返回指定属性可用的首版过滤运算符。
+ * 按字段类型把用户输入编码为精确 JSON 标量，数值类字段编码为数字而非字符串以支持大小比较。
+ *
+ * @param raw 原始输入文本。
+ * @param propertyType 当前属性类型；系统字段为空。
+ * @return 对应类型的 JsonPrimitive。
+ */
+private fun encodeFilterPrimitive(raw: String, propertyType: String?): JsonPrimitive = when (propertyType) {
+    PropertyTypes.NUMBER, PropertyTypes.RATING, PropertyTypes.PROGRESS -> {
+        val trimmed = raw.trim()
+        trimmed.toLongOrNull()?.let(::JsonPrimitive)
+            ?: trimmed.toDoubleOrNull()?.let(::JsonPrimitive)
+            ?: JsonPrimitive(raw)
+    }
+    else -> JsonPrimitive(raw)
+}
+
+/**
+ * 返回指定属性可用的结构化过滤运算符。
  *
  * @param property 可空属性；为空表示标题字段。
  * @return 稳定运算符与本地显示名称。
  */
 @Composable
 private fun datasetFilterOperators(property: PropertyDefinition?): List<Pair<String, String>> = when (property?.type) {
-    PropertyTypes.SELECT -> listOf(
+    PropertyTypes.CASCADER -> listOf(
+        QueryPredicateOperators.IS_DESCENDANT_OF to stringResource(Res.string.database_filter_is_descendant_of),
         QueryPredicateOperators.EQ to stringResource(Res.string.database_filter_eq),
         QueryPredicateOperators.NE to stringResource(Res.string.database_filter_ne),
         QueryPredicateOperators.IS_EMPTY to stringResource(Res.string.database_filter_is_empty),
         QueryPredicateOperators.IS_NOT_EMPTY to stringResource(Res.string.database_filter_is_not_empty),
     )
-    PropertyTypes.MULTI_SELECT -> listOf(
+    PropertyTypes.SELECT -> buildList {
+        if (property.hierarchical) {
+            add(QueryPredicateOperators.IS_DESCENDANT_OF to stringResource(Res.string.database_filter_is_descendant_of))
+        }
+        add(QueryPredicateOperators.EQ to stringResource(Res.string.database_filter_eq))
+        add(QueryPredicateOperators.NE to stringResource(Res.string.database_filter_ne))
+        add(QueryPredicateOperators.IS_EMPTY to stringResource(Res.string.database_filter_is_empty))
+        add(QueryPredicateOperators.IS_NOT_EMPTY to stringResource(Res.string.database_filter_is_not_empty))
+    }
+    PropertyTypes.MULTI_SELECT,
+    PropertyTypes.RELATION,
+    -> listOf(
         QueryPredicateOperators.CONTAINS_ANY to stringResource(Res.string.database_filter_contains_any),
         QueryPredicateOperators.IS_EMPTY to stringResource(Res.string.database_filter_is_empty),
         QueryPredicateOperators.IS_NOT_EMPTY to stringResource(Res.string.database_filter_is_not_empty),
     )
     PropertyTypes.NUMBER,
+    PropertyTypes.RATING,
+    PropertyTypes.PROGRESS,
     PropertyTypes.DATE,
     PropertyTypes.DATETIME,
+    PropertyTypes.TIME,
     -> listOf(
         QueryPredicateOperators.EQ to stringResource(Res.string.database_filter_eq),
+        QueryPredicateOperators.NE to stringResource(Res.string.database_filter_ne),
         QueryPredicateOperators.GT to stringResource(Res.string.database_filter_gt),
         QueryPredicateOperators.LT to stringResource(Res.string.database_filter_lt),
         QueryPredicateOperators.IS_EMPTY to stringResource(Res.string.database_filter_is_empty),
+        QueryPredicateOperators.IS_NOT_EMPTY to stringResource(Res.string.database_filter_is_not_empty),
     )
     else -> listOf(
         QueryPredicateOperators.CONTAINS to stringResource(Res.string.database_filter_contains),

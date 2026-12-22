@@ -45,10 +45,14 @@ import com.oruke.tagloom.core.model.FieldRefKinds
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.SystemFieldNames
+import com.oruke.tagloom.time.TemporalKind
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
 import tagloom.app.shared.generated.resources.database_system_title
@@ -130,6 +134,7 @@ internal fun DatabaseTable(
                         column = column,
                         width = (configuredWidths[column.field] ?: projection.columnWidthDp(column)).dp,
                         height = rowHeight,
+                        onOpenNote = onOpenNote,
                         onCommit = { value -> scope.launch { controller.updateCell(row.noteId, column.field, value) } },
                     )
                 }
@@ -336,6 +341,7 @@ private fun DatabaseColumnMenu(
  * @param column 当前字段列。
  * @param width 视图配置的列宽。
  * @param height 单元格高度。
+ * @param onOpenNote 点击关系笔记芯片时打开目标笔记。
  * @param onCommit 写回 Note 的值。
  */
 @Composable
@@ -346,6 +352,7 @@ private fun DatabaseCell(
     column: DatasetProjectionColumn,
     width: Dp,
     height: Dp,
+    onOpenNote: (ObjectId) -> Unit,
     onCommit: (JsonElement?) -> Unit,
 ) {
     val property = column.field.propertyId?.let { id ->
@@ -355,22 +362,65 @@ private fun DatabaseCell(
     Box(
         Modifier.width(width).height(height)
             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         when {
-            property?.type in setOf(PropertyTypes.DATE, PropertyTypes.DATETIME) -> TemporalValueField(
-                value = value.datasetContentText(), dateOnly = property?.type == PropertyTypes.DATE,
+            property?.type in setOf(PropertyTypes.DATE, PropertyTypes.DATETIME, PropertyTypes.TIME) -> TemporalValueField(
+                value = value.datasetContentText(),
+                kind = when (property?.type) {
+                    PropertyTypes.DATE -> TemporalKind.DATE
+                    PropertyTypes.TIME -> TemporalKind.TIME
+                    else -> TemporalKind.DATETIME
+                },
                 editable = column.writable,
+                variant = PropertyFieldVariant.TABLE_CELL,
                 onCommit = { onCommit(it.takeIf(String::isNotBlank)?.let(::JsonPrimitive)) },
             )
             column.field.systemField in setOf(SystemFieldNames.CREATED_AT, SystemFieldNames.UPDATED_AT) ->
                 Text(currentDateTimeSettings().format(value.datasetContentText()), style = MaterialTheme.typography.bodySmall)
-            !column.writable || property?.type in setOf(PropertyTypes.FORMULA, PropertyTypes.RELATION, PropertyTypes.FILE) ->
+            property?.type == PropertyTypes.CASCADER -> CascaderValueField(
+                definition = property,
+                selectedId = (value as? JsonPrimitive)?.contentOrNull,
+                editable = column.writable,
+                state = null,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onCommit = { nextId -> onCommit(nextId?.let(::JsonPrimitive)) },
+            )
+            property?.type == PropertyTypes.RELATION -> RelationPropertyControl(
+                definition = property,
+                selectedNoteIds = (value as? JsonArray)
+                    ?.mapNotNull { item -> (item as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                    .orEmpty(),
+                candidates = controller.relationCandidates(),
+                currentNoteId = row.noteId,
+                editable = column.writable,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onCommit = { ids ->
+                    val next = ids.distinct().map(::JsonPrimitive).let(::JsonArray).takeUnless(JsonArray::isEmpty)
+                    onCommit(next)
+                },
+                onOpenNote = onOpenNote,
+            )
+            property?.type == PropertyTypes.RATING -> RatingStarControl(
+                rating = (value as? JsonPrimitive)?.intOrNull,
+                editable = column.writable,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onChange = { next -> onCommit(next?.let(::JsonPrimitive)) },
+            )
+            property?.type == PropertyTypes.PROGRESS -> ProgressBarControl(
+                percent = (value as? JsonPrimitive)?.intOrNull,
+                editable = column.writable,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onChange = { next -> onCommit(next?.let(::JsonPrimitive)) },
+            )
+            !column.writable || property?.type in setOf(PropertyTypes.FORMULA, PropertyTypes.FILE) ->
                 Text(value.datasetContentText(), style = MaterialTheme.typography.bodySmall)
-            property?.type == PropertyTypes.BOOLEAN -> Checkbox(
-                checked = (value as? JsonPrimitive)?.booleanOrNull ?: false,
-                onCheckedChange = { checked -> onCommit(JsonPrimitive(checked)) },
+            property?.type == PropertyTypes.BOOLEAN -> CompactBooleanSwitchControl(
+                value = (value as? JsonPrimitive)?.booleanOrNull,
+                editable = true,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onChange = { checked -> onCommit(checked?.let(::JsonPrimitive)) },
             )
             property?.type == PropertyTypes.SELECT -> DatabaseSelectCell(property, value, onCommit)
             property?.type == PropertyTypes.MULTI_SELECT -> DatabaseMultiSelectCell(property, value, onCommit)

@@ -61,6 +61,9 @@ internal fun AddPropertyPopover(
     var type by remember(document.id) { mutableStateOf(PropertyTypes.TEXT) }
     var optionMode by remember(document.id) { mutableStateOf(PropertyOptionInputMode.FREE) }
     var optionText by remember(document.id) { mutableStateOf("") }
+    var cascaderLeafOnly by remember(document.id) { mutableStateOf(false) }
+    var relationTargetTagId by remember(document.id) { mutableStateOf<com.oruke.tagloom.core.model.TagId?>(null) }
+    var relationMultiple by remember(document.id) { mutableStateOf(true) }
     var destination by remember(document.id) {
         mutableStateOf<PropertyDefinitionDestination>(PropertyDefinitionDestination.CurrentNote)
     }
@@ -78,6 +81,9 @@ internal fun AddPropertyPopover(
         type = PropertyTypes.TEXT
         optionMode = PropertyOptionInputMode.FREE
         optionText = ""
+        cascaderLeafOnly = false
+        relationTargetTagId = null
+        relationMultiple = true
         destination = PropertyDefinitionDestination.CurrentNote
         error = null
     }
@@ -129,6 +135,9 @@ internal fun AddPropertyPopover(
                     type = type,
                     optionMode = optionMode,
                     optionText = optionText,
+                    cascaderLeafOnly = cascaderLeafOnly,
+                    relationTargetTagId = relationTargetTagId,
+                    relationMultiple = relationMultiple,
                     destination = destination,
                     error = error,
                     onBack = {
@@ -152,6 +161,9 @@ internal fun AddPropertyPopover(
                         optionText = value
                         error = null
                     },
+                    onCascaderLeafOnlyChange = { checked -> cascaderLeafOnly = checked },
+                    onRelationTargetTagChange = { tagId -> relationTargetTagId = tagId },
+                    onRelationMultipleChange = { checked -> relationMultiple = checked },
                     onDestinationChange = { value -> destination = value },
                     onCancel = ::dismiss,
                     onConfirm = {
@@ -160,12 +172,21 @@ internal fun AddPropertyPopover(
                             if (selectedExisting != null) {
                                 onAttachExisting(selectedExisting, destination)
                             } else {
+                                val drafts = if (type == PropertyTypes.CASCADER) {
+                                    optionText.toCascaderOptionDrafts()
+                                } else {
+                                    optionText.toOptionDrafts()
+                                }
                                 val definition = state.buildPropertyDefinitionDraft(
                                     existing = null,
                                     name = name,
                                     type = type,
-                                    optionInputMode = optionMode,
-                                    optionDrafts = optionText.toOptionDrafts(),
+                                    optionInputMode = if (type == PropertyTypes.CASCADER) PropertyOptionInputMode.FIXED else optionMode,
+                                    optionDrafts = drafts,
+                                    hierarchical = type == PropertyTypes.CASCADER,
+                                    cascaderLeafOnly = cascaderLeafOnly,
+                                    relationTargetTagId = relationTargetTagId,
+                                    relationMultiple = relationMultiple,
                                 )
                                 onCreateProperty(definition, destination)
                             }
@@ -231,7 +252,7 @@ private fun AddPropertySearchStep(
 }
 
 /**
- * 渲染新增属性第二步：类型、选项模式和绑定目标。
+ * 渲染新增属性第二步：类型、选项模式、级联/关系扩展配置和绑定目标。
  *
  * @param state 当前类型目录。
  * @param document 当前笔记。
@@ -239,14 +260,20 @@ private fun AddPropertySearchStep(
  * @param name 属性名称。
  * @param type 属性类型。
  * @param optionMode 单选或多选输入模式。
- * @param optionText 固定选项逗号分隔草稿。
+ * @param optionText 固定选项或级联路径草稿。
+ * @param cascaderLeafOnly 级联属性是否仅允许选择末级叶子。
+ * @param relationTargetTagId 关系属性限定的目标笔记类型。
+ * @param relationMultiple 关系属性是否允许关联多篇笔记。
  * @param destination 绑定目标。
  * @param error 当前校验错误。
  * @param onBack 返回搜索动作。
  * @param onNameChange 名称更新动作。
  * @param onTypeChange 类型更新动作。
  * @param onOptionModeChange 选项模式更新动作。
- * @param onOptionTextChange 固定选项更新动作。
+ * @param onOptionTextChange 选项或路径文本更新动作。
+ * @param onCascaderLeafOnlyChange 切换仅末级叶子约束。
+ * @param onRelationTargetTagChange 更新关系目标笔记类型。
+ * @param onRelationMultipleChange 切换关系多选开关。
  * @param onDestinationChange 绑定目标更新动作。
  * @param onCancel 取消动作。
  * @param onConfirm 确认动作。
@@ -260,6 +287,9 @@ private fun AddPropertyConfigureStep(
     type: String,
     optionMode: PropertyOptionInputMode,
     optionText: String,
+    cascaderLeafOnly: Boolean,
+    relationTargetTagId: com.oruke.tagloom.core.model.TagId?,
+    relationMultiple: Boolean,
     destination: PropertyDefinitionDestination,
     error: String?,
     onBack: () -> Unit,
@@ -267,6 +297,9 @@ private fun AddPropertyConfigureStep(
     onTypeChange: (String) -> Unit,
     onOptionModeChange: (PropertyOptionInputMode) -> Unit,
     onOptionTextChange: (String) -> Unit,
+    onCascaderLeafOnlyChange: (Boolean) -> Unit,
+    onRelationTargetTagChange: (com.oruke.tagloom.core.model.TagId?) -> Unit,
+    onRelationMultipleChange: (Boolean) -> Unit,
     onDestinationChange: (PropertyDefinitionDestination) -> Unit,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
@@ -313,6 +346,44 @@ private fun AddPropertyConfigureStep(
                         onValueChange = onOptionTextChange,
                     )
                 }
+            }
+        }
+        if (type == PropertyTypes.CASCADER && existing == null) {
+            LabeledPopoverField(stringResource(Res.string.editor_property_options)) {
+                CompactPropertyInput(
+                    optionText,
+                    stringResource(Res.string.property_cascader_options_hint),
+                    onValueChange = onOptionTextChange,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(
+                    checked = cascaderLeafOnly,
+                    onCheckedChange = onCascaderLeafOnlyChange,
+                )
+                Text(
+                    stringResource(Res.string.property_cascader_leaf_only),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (type == PropertyTypes.RELATION && existing == null) {
+            LabeledPopoverField(stringResource(Res.string.property_relation_target_type)) {
+                RelationTargetTagSelector(
+                    state = state,
+                    value = relationTargetTagId,
+                    onValueChange = onRelationTargetTagChange,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(
+                    checked = relationMultiple,
+                    onCheckedChange = onRelationMultipleChange,
+                )
+                Text(
+                    stringResource(Res.string.property_relation_multiple),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         LabeledPopoverField(stringResource(Res.string.editor_property_create_to)) {
@@ -452,6 +523,41 @@ private fun String.toOptionDrafts(): List<PropertyOptionDraft> = split(',', '，
     .map(String::trim)
     .filter(String::isNotEmpty)
     .map { label -> PropertyOptionDraft(id = null, label = label) }
+
+/**
+ * 把「父级 / 子级 / 叶子」路径文本展开为去重且保留父子关系的级联选项草稿列表。
+ *
+ * @return 按广度顺序排布、使用临时 draftId 串联父子边的选项草稿。
+ */
+private fun String.toCascaderOptionDrafts(): List<PropertyOptionDraft> {
+    val result = mutableListOf<PropertyOptionDraft>()
+    val keyToDraftId = linkedMapOf<Pair<String?, String>, String>()
+    var sequence = 0
+    split(',', '，', '\n')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .forEach { pathEntry ->
+            var parentDraftId: String? = null
+            pathEntry.split('/')
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .forEach { segment ->
+                    val key = parentDraftId to segment.lowercase()
+                    val draftId = keyToDraftId.getOrPut(key) {
+                        val allocated = "cascader-draft-${sequence++}"
+                        result += PropertyOptionDraft(
+                            id = null,
+                            label = segment,
+                            parentOptionId = parentDraftId,
+                            draftId = allocated,
+                        )
+                        allocated
+                    }
+                    parentDraftId = draftId
+                }
+        }
+    return result
+}
 
 /**
  * 区分新增属性浮层的搜索和配置阶段。

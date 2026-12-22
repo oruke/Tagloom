@@ -1,6 +1,7 @@
 package com.oruke.tagloom.ui
 
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.oruke.tagloom.App
@@ -51,8 +52,10 @@ class DateTimeSettingsFlowTest {
                     dateTimeEnvironment = dates
                 )
             }
-            waitForText("2026/9/17 07:15")
-            onNodeWithText("2026/9/16").assertIsDisplayed()
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodes(hasContentDescription("2026/09/17 07:15")).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithContentDescription("2026/09/16").assertIsDisplayed()
             openDateTimeSettings()
             onNodeWithTag("datetime-preview").assertTextContains("2026/9/17 04:07")
             screenshot("settings-desktop.png")
@@ -76,21 +79,22 @@ class DateTimeSettingsFlowTest {
             onNodeWithTag("datetime-apply-pattern").performClick()
             waitUntil(timeoutMillis = 15_000) { runBlocking { dates.store.load().customDatePattern == "dd/MM/yyyy" } }
             onNodeWithTag("settings_close_button").performClick()
-            onNodeWithText("16/09/2026").assertIsDisplayed()
-            onNodeWithText("16/09/2026 7:15 下午").assertIsDisplayed().performClick()
-            // 没有改动时不能重新解析分钟级显示文本，否则会丢失原始秒和毫秒。
-            onNodeWithTag("temporal-value-confirm").performClick()
+            onNodeWithContentDescription("16/09/2026").assertIsDisplayed()
+            onNodeWithContentDescription("16/09/2026 07:15 下午").assertIsDisplayed()
+            // 没有改动时点击分段并按 Enter 确认不能重新解析分钟级显示文本，否则会丢失原始秒和毫秒。
+            onNodeWithTag("temporal-seg-datetime-hour").performClick()
+            onNodeWithTag("temporal-field-datetime").performKeyInput { pressKey(Key.Enter) }
             assertTrue(savedNotes.isEmpty(), "显示偏好和未修改确认不应触发笔记保存")
-            onNodeWithText("16/09/2026 7:15 下午").performClick()
-            onNodeWithTag("temporal-value-input").performTextReplacement("invalid")
-            onNodeWithTag("temporal-value-confirm").performClick()
-            onNodeWithText("日期或时间无效，请按示例填写。").assertIsDisplayed()
-            onNodeWithTag("temporal-value-input").assertTextContains("invalid")
-                .performTextReplacement("16/09/2026 8:30 下午")
-            onNodeWithTag("temporal-value-confirm").performClick()
+            // 直接在 H5 分段上敲数字修改时间：点选小时段输入 "8"（12h 唯一前缀自动确认为 08 并自动跳到分钟段），再输入 "30"。
+            onNodeWithTag("temporal-seg-datetime-hour").performClick()
+            onNodeWithTag("temporal-field-datetime").performKeyInput {
+                pressKey(Key.Eight)
+                pressKey(Key.Three)
+                pressKey(Key.Zero)
+            }
             waitUntil(timeoutMillis = 15_000) { savedNotes.isNotEmpty() }
             waitForText("已保存")
-            onNodeWithText("16/09/2026 8:30 下午").assertIsDisplayed()
+            onNodeWithContentDescription("16/09/2026 08:30 下午").assertIsDisplayed()
             screenshot("note-localized-desktop.png")
         }
         runBlocking {
@@ -123,7 +127,9 @@ class DateTimeSettingsFlowTest {
         prepareNote(workspace)
         runDesktopComposeUiTest(width = 480, height = 900) {
             setContent { App(capabilities = workspace.capabilities, dateTimeEnvironment = dates) }
-            waitForText("2026-09-16 23:15")
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodes(hasContentDescription("2026-09-16 23:15")).fetchSemanticsNodes().isNotEmpty()
+            }
             openDateTimeSettings()
             onNodeWithTag("datetime-preview").assertTextContains("2026-09-16 20:07")
             screenshot("settings-compact.png")
@@ -135,10 +141,16 @@ class DateTimeSettingsFlowTest {
             onNodeWithTag("datetime-reset").performScrollTo().performClick()
             waitUntil(timeoutMillis = 15_000) { runBlocking { dates.store.load() == DateTimePreferences() } }
             onNodeWithTag("settings_close_button").performClick()
-            onNodeWithText("2026/9/17 07:15").assertIsDisplayed()
-            onNodeWithText("2026/9/16").performClick()
-            onNodeWithTag("temporal-value-input").performTextReplacement("")
-            onNodeWithTag("temporal-value-confirm").performClick()
+            onNodeWithContentDescription("2026/09/17 07:15").assertIsDisplayed()
+            // 逐段按 Backspace 清空日期全部分段（年 -> 月 -> 日）即清除该属性
+            onNodeWithTag("temporal-seg-date-year").performClick()
+            onNodeWithTag("temporal-field-date").performKeyInput {
+                pressKey(Key.Backspace)
+                pressKey(Key.DirectionRight)
+                pressKey(Key.Backspace)
+                pressKey(Key.DirectionRight)
+                pressKey(Key.Backspace)
+            }
             waitForText("已保存")
         }
         assertEquals(

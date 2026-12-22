@@ -60,6 +60,26 @@ object PropertyOptionTree {
     }
 
     /**
+     * 判断指定选项在当前目录中是否为无子节点的末级叶子项。
+     *
+     * @param options 已校验目录。
+     * @param id 目标选项稳定 ID。
+     * @return 不存在以该 ID 为父项的子节点时返回 `true`。
+     */
+    fun isLeaf(options: List<PropertyOption>, id: String): Boolean =
+        options.none { it.parentOptionId == id }
+
+    /**
+     * 按原始定义顺序返回指定父项下的直接子节点列表。
+     *
+     * @param options 已校验目录。
+     * @param parentId 父项 ID；为空时返回全部根节点。
+     * @return 直接子节点有序列表。
+     */
+    fun childrenOf(options: List<PropertyOption>, parentId: String?): List<PropertyOption> =
+        options.filter { it.parentOptionId == parentId }
+
+    /**
      * 将选项展示为可区分同名项的完整路径。
      * @param options 已校验目录。
      * @param id 当前选项。

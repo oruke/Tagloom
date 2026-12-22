@@ -1,19 +1,21 @@
 package com.oruke.tagloom.editor
 
+import com.oruke.tagloom.core.domain.property.PropertyValueValidator
 import com.oruke.tagloom.core.model.Note
 import com.oruke.tagloom.core.model.NotePropertyValue
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.PropertyValueSource
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 编排编辑器中文本、数值、布尔、日期、单选和多选属性值的读取与用户覆盖写入。
+ * 编排编辑器中全部可写属性类型（文本、数值、布尔、日期/时间/日期时间、单选、多选、级联、关联、评分与进度）的读取与用户覆盖写入。
  *
  * @param timestampProvider 提供属性更新时间。
  * @param updateNote 把纯 Note 转换交回编辑器状态。
@@ -47,11 +49,26 @@ class EditorPropertyController(
     ): Boolean? = note.propertyValues[propertyId]?.value?.jsonPrimitive?.booleanOrNull
 
     /**
-     * 读取多选属性的稳定选项 ID。
+     * 读取整数型属性值（如评分或进度）；未设置或非整数时为空。
      *
      * @param note 当前笔记。
      * @param propertyId 属性 ID。
-     * @return 忽略非字符串成员后的选项 ID 列表。
+     * @return 已保存整数值或 null。
+     */
+    fun intValue(
+        note: Note,
+        propertyId: PropertyId,
+    ): Int? = runCatching {
+        val primitive = note.propertyValues[propertyId]?.value?.jsonPrimitive ?: return@runCatching null
+        if (primitive.isString) null else primitive.intOrNull
+    }.getOrNull()
+
+    /**
+     * 读取多选或关系属性的稳定字符串 ID 列表。
+     *
+     * @param note 当前笔记。
+     * @param propertyId 属性 ID。
+     * @return 忽略非字符串成员后的稳定 ID 列表。
      */
     fun stringListValue(
         note: Note,
@@ -63,7 +80,7 @@ class EditorPropertyController(
     }.getOrDefault(emptyList())
 
     /**
-     * 写入或清除文本属性。
+     * 写入或清除文本、URL 或邮箱属性。
      *
      * @param propertyId 文本属性 ID。
      * @param value 用户输入文本；空白会移除显式值。
@@ -72,20 +89,33 @@ class EditorPropertyController(
         propertyId: PropertyId,
         value: String,
     ) {
-        updateString(propertyId, value, validateDate = false)
+        updateString(propertyId, value)
     }
 
     /**
-     * 写入或清除单选属性的稳定选项 ID。
+     * 写入或清除单选与级联属性的稳定选项 ID。
      *
-     * @param propertyId 单选属性 ID。
+     * @param propertyId 单选或级联属性 ID。
      * @param optionId 稳定选项 ID；为空时清除。
      */
     fun updateSelect(
         propertyId: PropertyId,
         optionId: String?,
     ) {
-        updateString(propertyId, optionId.orEmpty(), validateDate = false)
+        updateString(propertyId, optionId.orEmpty())
+    }
+
+    /**
+     * 写入或清除级联属性的稳定节点 ID。
+     *
+     * @param propertyId 级联属性 ID。
+     * @param optionId 稳定节点 ID；为空时清除。
+     */
+    fun updateCascader(
+        propertyId: PropertyId,
+        optionId: String?,
+    ) {
+        updateSelect(propertyId, optionId)
     }
 
     /**
@@ -98,7 +128,45 @@ class EditorPropertyController(
         propertyId: PropertyId,
         value: String,
     ) {
-        updateString(propertyId, value, validateDate = true)
+        val normalized = value.trim()
+        require(normalized.isEmpty() || PropertyValueValidator.acceptsDate(normalized)) {
+            "日期必须使用合法的 YYYY-MM-DD"
+        }
+        updateValue(propertyId, normalized.takeIf(String::isNotEmpty)?.let(::JsonPrimitive))
+    }
+
+    /**
+     * 写入 UTC 或带偏移的 ISO-8601 日期时间，空白表示清除。
+     *
+     * @param propertyId 日期时间属性 ID。
+     * @param value 规范日期时间文本。
+     */
+    fun updateDateTime(
+        propertyId: PropertyId,
+        value: String,
+    ) {
+        val normalized = value.trim()
+        require(normalized.isEmpty() || PropertyValueValidator.acceptsDateTime(normalized)) {
+            "日期时间必须包含合法日期、时间与时区偏移"
+        }
+        updateValue(propertyId, normalized.takeIf(String::isNotEmpty)?.let(::JsonPrimitive))
+    }
+
+    /**
+     * 写入无时区本地时间（`HH:mm` 或 `HH:mm:ss`），空白表示清除。
+     *
+     * @param propertyId 时间属性 ID。
+     * @param value 规范本地时间文本。
+     */
+    fun updateTime(
+        propertyId: PropertyId,
+        value: String,
+    ) {
+        val normalized = value.trim()
+        require(normalized.isEmpty() || PropertyValueValidator.acceptsTime(normalized)) {
+            "时间必须使用合法的 HH:mm 或 HH:mm:ss"
+        }
+        updateValue(propertyId, normalized.takeIf(String::isNotEmpty)?.let(::JsonPrimitive))
     }
 
     /**
@@ -119,6 +187,34 @@ class EditorPropertyController(
         val number = normalized.toDoubleOrNull()
         require(number != null && number.isFinite()) { "请输入有效数值" }
         updateValue(propertyId, JsonPrimitive(number))
+    }
+
+    /**
+     * 写入或清除 1–5 整数评分属性。
+     *
+     * @param propertyId 评分属性 ID。
+     * @param stars 1 到 5 之间的星级；为空时清除。
+     */
+    fun updateRating(
+        propertyId: PropertyId,
+        stars: Int?,
+    ) {
+        require(stars == null || stars in 1..5) { "评分必须位于 1 到 5 之间" }
+        updateValue(propertyId, stars?.let(::JsonPrimitive))
+    }
+
+    /**
+     * 写入或清除 0–100 整数百分比进度属性。
+     *
+     * @param propertyId 进度属性 ID。
+     * @param percent 0 到 100 之间的整数百分比；为空时清除。
+     */
+    fun updateProgress(
+        propertyId: PropertyId,
+        percent: Int?,
+    ) {
+        require(percent == null || percent in 0..100) { "进度百分比必须位于 0 到 100 之间" }
+        updateValue(propertyId, percent?.let(::JsonPrimitive))
     }
 
     /**
@@ -151,19 +247,32 @@ class EditorPropertyController(
     }
 
     /**
+     * 写入关系属性的稳定关联笔记 ID 列表。
+     *
+     * @param propertyId 关系属性 ID。
+     * @param noteIds 关联目标笔记稳定 ID 列表；空列表表示清除。
+     */
+    fun updateRelation(
+        propertyId: PropertyId,
+        noteIds: List<String>,
+    ) {
+        val values = noteIds.map(String::trim).filter(String::isNotEmpty).distinct()
+        updateValue(propertyId, values.takeIf(List<String>::isNotEmpty)?.let { ids ->
+            JsonArray(ids.map(::JsonPrimitive))
+        })
+    }
+
+    /**
      * 以用户来源写入规范字符串值，或在空值时移除属性。
      *
      * @param propertyId 目标属性。
      * @param rawValue 未规范用户输入。
-     * @param validateDate 是否要求 ISO 日期格式。
      */
     private fun updateString(
         propertyId: PropertyId,
         rawValue: String,
-        validateDate: Boolean,
     ) {
         val value = rawValue.trim()
-        require(!validateDate || value.isEmpty() || ISO_DATE_PATTERN.matches(value)) { "日期必须使用 YYYY-MM-DD" }
         updateValue(propertyId, value.takeIf(String::isNotEmpty)?.let(::JsonPrimitive))
     }
 
@@ -191,10 +300,5 @@ class EditorPropertyController(
             }
             note.copy(propertyValues = values)
         }
-    }
-
-    private companion object {
-        /** MVP 日期输入的规范格式；日历合法性由后续平台日期控件保证。 */
-        val ISO_DATE_PATTERN: Regex = Regex("\\d{4}-\\d{2}-\\d{2}")
     }
 }

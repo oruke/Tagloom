@@ -19,6 +19,8 @@ import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.ObjectRevision
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
+import com.oruke.tagloom.core.model.PropertyOptionTree
+import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.QueryPredicateOperators
 import com.oruke.tagloom.core.model.SortDirection
 import com.oruke.tagloom.core.model.SortSpec
@@ -98,7 +100,7 @@ class DatabaseProjectionService(
             buildCandidate(source, database, tagsById, propertiesById)
         }
         val rows = candidates
-            .filter { candidate -> matchesFilter(view.query.filter, candidate) }
+            .filter { candidate -> matchesFilter(view.query.filter, candidate, propertiesById) }
             .sortedWith(queryComparator(view.query.sorts))
             .map { candidate ->
                 candidate.toProjectionRow(view.presentation.fields.map { field -> field.field })
@@ -177,30 +179,35 @@ class DatabaseProjectionService(
     private fun matchesFilter(
         expr: FilterExpr,
         candidate: DatabaseCandidate,
+        propertiesById: Map<PropertyId, PropertyDefinition>,
     ): Boolean = when (expr.kind) {
         FilterExprKinds.TRUE -> true
-        FilterExprKinds.ALL -> expr.children.all { child -> matchesFilter(child, candidate) }
-        FilterExprKinds.ANY -> expr.children.any { child -> matchesFilter(child, candidate) }
-        FilterExprKinds.NOT -> expr.child?.let { child -> !matchesFilter(child, candidate) } ?: false
+        FilterExprKinds.ALL -> expr.children.all { child -> matchesFilter(child, candidate, propertiesById) }
+        FilterExprKinds.ANY -> expr.children.any { child -> matchesFilter(child, candidate, propertiesById) }
+        FilterExprKinds.NOT -> expr.child?.let { child -> !matchesFilter(child, candidate, propertiesById) } ?: false
         FilterExprKinds.FULL_TEXT -> expr.text
             ?.trim()
             ?.takeIf(String::isNotEmpty)
             ?.let { text -> candidate.searchableText.contains(text, ignoreCase = true) }
             ?: false
-        FilterExprKinds.PREDICATE -> matchesPredicate(expr, candidate)
+        FilterExprKinds.PREDICATE -> matchesPredicate(expr, candidate, propertiesById)
         else -> false
     }
 
     /**
      * 计算一个类型化字段谓词。
      *
+     * 对级联（`cascader`）与层级单选属性，`IS_DESCENDANT_OF` 按子树闭包命中本级及其全部后代选项。
+     *
      * @param expr Predicate 节点。
      * @param candidate Note 候选。
+     * @param propertiesById 工作区属性定义映射（供级联/层级子树筛选使用）。
      * @return 谓词是否成立。
      */
     private fun matchesPredicate(
         expr: FilterExpr,
         candidate: DatabaseCandidate,
+        propertiesById: Map<PropertyId, PropertyDefinition>,
     ): Boolean {
         val field = expr.field ?: return false
         val operator = expr.operator ?: return false
@@ -220,8 +227,20 @@ class DatabaseProjectionService(
             QueryPredicateOperators.CONTAINS_ANY -> actual.arrayValues().any { item -> expr.values.any(item::semanticEquals) }
             QueryPredicateOperators.CONTAINS_ALL -> expr.values.all { expected -> actual.arrayValues().any(expected::semanticEquals) }
             QueryPredicateOperators.IS_EXACT -> candidate.appliedTypeId.value == expr.value.contentText()
-            QueryPredicateOperators.IS_DESCENDANT_OF -> field.kind == FieldRefKinds.OBJECT_TYPE &&
-                candidate.resolvedTypeIds.any { typeId -> typeId.value == expr.value.contentText() }
+            QueryPredicateOperators.IS_DESCENDANT_OF -> when (field.kind) {
+                FieldRefKinds.OBJECT_TYPE -> candidate.resolvedTypeIds.any { typeId -> typeId.value == expr.value.contentText() }
+                FieldRefKinds.PROPERTY -> {
+                    val property = field.propertyId?.let(propertiesById::get)
+                    val targetId = expr.value.contentText()
+                    val actualId = actual.contentText()
+                    if (property != null && (property.type == PropertyTypes.CASCADER || property.hierarchical) && targetId.isNotEmpty() && actualId.isNotEmpty()) {
+                        actualId in PropertyOptionTree.descendants(property.options, targetId)
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
             else -> false
         }
     }

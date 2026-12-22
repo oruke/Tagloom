@@ -698,14 +698,25 @@ number
 boolean
 date
 datetime
+time
 select
 multi-select
+cascader
 url
 email
 relation
+rating
+progress
 file
 formula
 ```
+
+补充约束与协议约定：
+
+- `time`：无时区本地时间，权威存储格式为 `HH:mm`（校验与解析兼容 `HH:mm:ss`），界面展示与编辑遵循设备 `DateTimePreferences` 的 12/24 小时制；`BaseTable` 局部列同步支持 `time`。
+- `cascader`：独立级联单选类型，复用 `PropertyDefinition.options`（通过 `PropertyOption.parentOptionId` 构成无环选项树）并仅存储选中节点的稳定 `optionId`；`cascaderLeafOnly = true` 时强制只能选中无子项的末级叶子节点（默认 `false` 允许选任意层级），界面展示完整路径 `A / B / C`；保留 `select(hierarchical = true)` 向后兼容既有链接分组。
+- `relation`：笔记关联属性，权威存储为去重稳定 `noteId` 字符串数组（自动接入 `NoteIndexDocumentFactory` 反向链接索引），支持可选 `relationTargetTagId`（限定目标笔记类型）与 `relationMultiple`（默认 `true` 多选，可设单选）。
+- `rating`：1–5 整数评分；`progress`：0–100 整数进度百分比。
 
 `select` 与 `multi-select` 额外声明选项输入模式：
 

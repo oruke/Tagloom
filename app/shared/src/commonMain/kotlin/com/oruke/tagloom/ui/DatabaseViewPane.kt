@@ -92,6 +92,7 @@ internal fun DatabaseGallery(
 ) {
     val dateTime = currentDateTimeSettings()
     val properties = controller.propertyDefinitions(projection.database.id).associateBy { it.id }
+    val relationNotes = controller.relationCandidates().associateBy { it.id.value }
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         projection.rows.forEach { row ->
             Surface(
@@ -103,15 +104,26 @@ internal fun DatabaseGallery(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(row.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     row.values.entries.take(3).forEach { (field, value) ->
-                        val type = properties[field.propertyId]?.type
+                        val definition = properties[field.propertyId]
+                        val type = definition?.type
                         val raw = value.datasetContentText()
                         val displayed = when {
-                            type == PropertyTypes.DATE -> dateTime.format(raw, true)
-                            type == PropertyTypes.DATETIME || field.systemField in setOf(SystemFieldNames.CREATED_AT, SystemFieldNames.UPDATED_AT) -> dateTime.format(raw)
+                            type == PropertyTypes.DATE -> dateTime.format(raw, com.oruke.tagloom.time.TemporalKind.DATE)
+                            type == PropertyTypes.TIME -> dateTime.format(raw, com.oruke.tagloom.time.TemporalKind.TIME)
+                            type == PropertyTypes.DATETIME || field.systemField in setOf(SystemFieldNames.CREATED_AT, SystemFieldNames.UPDATED_AT) ->
+                                dateTime.format(raw, com.oruke.tagloom.time.TemporalKind.DATETIME)
+                            type == PropertyTypes.CASCADER -> com.oruke.tagloom.core.model.PropertyOptionTree
+                                .label(definition.options, raw.ifBlank { null })
+                            type == PropertyTypes.RATING && raw.isNotBlank() -> "$raw / 5"
+                            type == PropertyTypes.PROGRESS && raw.isNotBlank() -> "$raw%"
+                            type == PropertyTypes.RELATION -> (value as? JsonArray)
+                                ?.mapNotNull { item -> (item as? JsonPrimitive)?.contentOrNull }
+                                ?.joinToString(", ") { id -> relationNotes[id]?.title?.ifBlank { id } ?: id }
+                                .orEmpty()
                             else -> raw
                         }
                         Text(
-                            "${field.propertyId?.value ?: field.systemField}: $displayed",
+                            "${definition?.name ?: field.propertyId?.value ?: field.systemField}: $displayed",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

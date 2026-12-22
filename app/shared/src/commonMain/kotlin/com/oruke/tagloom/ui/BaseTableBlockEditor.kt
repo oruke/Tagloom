@@ -75,6 +75,7 @@ import tagloom.app.shared.generated.resources.editor_base_table_type_date
 import tagloom.app.shared.generated.resources.editor_base_table_type_datetime
 import tagloom.app.shared.generated.resources.editor_base_table_type_number
 import tagloom.app.shared.generated.resources.editor_base_table_type_text
+import tagloom.app.shared.generated.resources.editor_base_table_type_time
 import tagloom.app.shared.generated.resources.editor_base_table_clear
 import tagloom.app.shared.generated.resources.editor_base_table_column_actions
 import tagloom.app.shared.generated.resources.editor_base_table_column_menu
@@ -416,20 +417,28 @@ private fun BaseTableCellEditor(
         contentAlignment = Alignment.CenterStart,
     ) {
         when {
-            column.type == BaseTableColumnTypes.BOOLEAN -> Checkbox(
-                checked = (cell as? BaseTableBooleanCell)?.value ?: false,
-                onCheckedChange = { value -> state.updateBaseTableBooleanCell(block.id, row.rowId, column.columnId, value) },
-                enabled = enabled,
+            column.type == BaseTableColumnTypes.BOOLEAN -> CompactBooleanSwitchControl(
+                value = (cell as? BaseTableBooleanCell)?.value ?: false,
+                editable = enabled,
+                variant = PropertyFieldVariant.TABLE_CELL,
+                onChange = { value ->
+                    state.updateBaseTableBooleanCell(block.id, row.rowId, column.columnId, value == true)
+                },
             )
             cell is UnknownBaseTableCell -> Text(
                 stringResource(Res.string.editor_base_table_read_only),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            column.type in setOf(BaseTableColumnTypes.DATE, BaseTableColumnTypes.DATETIME) -> TemporalValueField(
+            column.type in setOf(BaseTableColumnTypes.DATE, BaseTableColumnTypes.DATETIME, BaseTableColumnTypes.TIME) -> TemporalValueField(
                 value = cell.editableText(),
-                dateOnly = column.type == BaseTableColumnTypes.DATE,
+                kind = when (column.type) {
+                    BaseTableColumnTypes.DATE -> com.oruke.tagloom.time.TemporalKind.DATE
+                    BaseTableColumnTypes.TIME -> com.oruke.tagloom.time.TemporalKind.TIME
+                    else -> com.oruke.tagloom.time.TemporalKind.DATETIME
+                },
                 editable = enabled,
+                variant = PropertyFieldVariant.TABLE_CELL,
                 onCommit = { state.updateBaseTableCellText(block.id, row.rowId, column.columnId, it) },
             )
             else -> BaseTableTextField(
@@ -498,6 +507,7 @@ private fun baseTableTypeLabel(type: String): String = when (type) {
     BaseTableColumnTypes.BOOLEAN -> stringResource(Res.string.editor_base_table_type_boolean)
     BaseTableColumnTypes.DATE -> stringResource(Res.string.editor_base_table_type_date)
     BaseTableColumnTypes.DATETIME -> stringResource(Res.string.editor_base_table_type_datetime)
+    BaseTableColumnTypes.TIME -> stringResource(Res.string.editor_base_table_type_time)
     else -> type
 }
 

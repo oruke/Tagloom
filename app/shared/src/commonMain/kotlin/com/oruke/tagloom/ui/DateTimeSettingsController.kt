@@ -89,13 +89,24 @@ internal class DateTimeSettingsController(
     }
 
     /**
+     * 使用当前偏好按指定语义类型格式化一个时间协议值。
+     *
+     * @param value 标准日期、日期时间或纯时间文本。
+     * @param kind 时间语义类型（`DATE` / `DATETIME` / `TIME`）。
+     * @return 本地化文本或安全回退原文。
+     */
+    fun format(value: String, kind: TemporalKind): String =
+        environment.platform.formatTemporal(value, kind, preferences, system)
+
+    /**
      * 使用当前偏好格式化一个值。
+     *
      * @param value 标准日期或时间。
      * @param dateOnly 是否为纯日期。
      * @return 本地化文本或安全回退原文。
      */
     fun format(value: String, dateOnly: Boolean = false): String =
-        environment.platform.format(value, dateOnly, preferences, system)
+        format(value, if (dateOnly) TemporalKind.DATE else TemporalKind.DATETIME)
 }
 
 /** 应用内共用的显示偏好；独立组件预览可以不提供持久化控制器。 */

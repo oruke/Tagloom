@@ -151,6 +151,13 @@ internal interface DatabaseEditorController {
     fun tagDefinitions(): List<TagDefinition>
 
     /**
+     * 返回可供 relation 关系属性选择的笔记候选目录。
+     *
+     * @return 当前解锁工作区中的未删除笔记摘要列表。
+     */
+    fun relationCandidates(): List<RelationNoteOption> = emptyList()
+
+    /**
      * 更新投影行对应 Note 的一个字段。
      *
      * @param noteId 目标 Note ID。
