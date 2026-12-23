@@ -87,6 +87,9 @@ internal fun WorkspaceSidebar(
     onOpenMemoryCenter: (() -> Unit)? = null,
     memoryCenterSelected: Boolean = false,
     onDismissSpecialPages: () -> Unit = {},
+    onOpenCommandPalette: (() -> Unit)? = null,
+    onDeleteDocument: ((EditorDocument) -> Unit)? = null,
+    onNotify: ((String) -> Unit)? = null,
 ) {
     val agentController = LocalWorkspaceAgentHarness.current
     val scope = rememberCoroutineScope()
@@ -108,7 +111,7 @@ internal fun WorkspaceSidebar(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                SidebarSearchField(state, searchFocusRequester)
+                SidebarSearchField(state, searchFocusRequester, onOpenCommandPalette)
                 SidebarQuickActionsRow(
                     hasAgentHarness = agentController?.available == true,
                     onCreateNote = onCreateDocument,
@@ -273,6 +276,8 @@ internal fun WorkspaceSidebar(
                         document = document,
                         selected = noteSelected,
                         onClick = { onSelectDocument(document.id) },
+                        onDeleteDocument = onDeleteDocument,
+                        onNotify = onNotify,
                     )
                 }
                 if (displayedNotes.isEmpty()) {
@@ -456,11 +461,72 @@ private fun WorkspaceIdentity() {
     }
 }
 
-/** 渲染支持 Ctrl+K 聚焦的笔记搜索过滤框，带悬停与聚焦描边反馈。 */
+/**
+ * 渲染侧边栏顶部统一搜索与命令面板触发器（支持点击或 `Ctrl+K` 呼出命令面板）；
+ * 未注入命令面板回调时降级保留内联笔记过滤输入框。
+ */
 @Composable
-private fun SidebarSearchField(state: TagloomEditorState, focusRequester: FocusRequester) {
+private fun SidebarSearchField(
+    state: TagloomEditorState,
+    focusRequester: FocusRequester,
+    onOpenCommandPalette: (() -> Unit)? = null,
+) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    if (onOpenCommandPalette != null) {
+        val pressed by interaction.collectIsPressedAsState()
+        val background by animateFlatInteractiveSurfaceColor(
+            hovered = hovered,
+            pressed = pressed,
+            restingColor = MaterialTheme.colorScheme.surface,
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (hovered) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+            animationSpec = tween(TagloomSurfaceTokens.INTERACTION_ANIMATION_MS),
+            label = "sidebarPaletteTriggerBorder",
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .hoverable(interaction)
+                .tagloomHandPointer()
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpenCommandPalette,
+                )
+                .testTag("sidebar-command-palette-trigger"),
+            color = background,
+            shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+            border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, borderColor),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_search),
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = if (hovered) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(Res.string.command_palette_trigger_hint),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                KeycapBadge(text = "Ctrl+K")
+            }
+        }
+        return
+    }
+
     var focused by remember { mutableStateOf(false) }
     val borderColor by animateColorAsState(
         targetValue = when {
@@ -664,21 +730,28 @@ private fun SidebarThreadItem(
     }
 }
 
-/** 渲染「最近笔记 Top 5」中的单篇笔记导航行及非默认 AI 访问策略徽章。 */
+/** 渲染「最近笔记 Top 5」中的单篇笔记导航行、AI 访问策略徽章以及右键 / 悬停 `⋯` 快捷菜单。 */
 @Composable
 private fun SidebarDocumentItem(
     state: TagloomEditorState,
     document: EditorDocument,
     selected: Boolean,
     onClick: () -> Unit,
+    onDeleteDocument: ((EditorDocument) -> Unit)? = null,
+    onNotify: ((String) -> Unit)? = null,
 ) {
     val policy = state.resolveNoteAiAccessPolicy(document.note).effectivePolicy
+    var contextMenuOpen by remember(document.id) { mutableStateOf(false) }
+    val enableContextMenu = onDeleteDocument != null
+
     SidebarNavRow(
         selected = selected,
         onClick = onClick,
         height = 31.dp,
-        modifier = Modifier.testTag("sidebar-note-${document.id.value}"),
-    ) { _, isSelected ->
+        modifier = Modifier
+            .onTagloomSecondaryClick(enabled = enableContextMenu) { contextMenuOpen = true }
+            .testTag("sidebar-note-${document.id.value}"),
+    ) { hovered, isSelected ->
         Text(
             text = document.note.title.ifBlank { stringResource(Res.string.editor_sidebar_untitled_note) },
             modifier = Modifier.weight(1f),
@@ -691,6 +764,53 @@ private fun SidebarDocumentItem(
         AiAccessPolicyBadge(policy = policy, showAllow = false)
         if (document.dirty) {
             Surface(Modifier.size(6.dp), color = MaterialTheme.colorScheme.primary, shape = CircleShape) {}
+        }
+        if (enableContextMenu) {
+            Box(contentAlignment = Alignment.Center) {
+                if (hovered || isSelected || contextMenuOpen) {
+                    val moreInteraction = remember { MutableInteractionSource() }
+                    val moreHovered by moreInteraction.collectIsHoveredAsState()
+                    val moreBg by animateFlatInteractiveSurfaceColor(
+                        hovered = moreHovered || contextMenuOpen,
+                        onChromeContainer = true,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(moreBg)
+                            .hoverable(moreInteraction)
+                            .tagloomHandPointer()
+                            .clickable(
+                                interactionSource = moreInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { contextMenuOpen = true },
+                            )
+                            .testTag("sidebar-doc-more-${document.id.value}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_more),
+                            contentDescription = stringResource(Res.string.sidebar_note_menu_more),
+                            modifier = Modifier.size(13.dp),
+                            tint = when {
+                                moreHovered || contextMenuOpen -> MaterialTheme.colorScheme.onSurface
+                                hovered -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            },
+                        )
+                    }
+                }
+                SidebarNoteContextMenu(
+                    state = state,
+                    document = document,
+                    expanded = contextMenuOpen,
+                    onDismiss = { contextMenuOpen = false },
+                    onRequestDelete = onDeleteDocument,
+                    onNotify = { message -> onNotify?.invoke(message) },
+                )
+            }
         }
     }
 }

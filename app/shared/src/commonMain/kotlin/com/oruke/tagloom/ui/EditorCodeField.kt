@@ -32,6 +32,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -52,6 +53,9 @@ import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.selectedBlockRanges
 import com.oruke.tagloom.editor.adjacentCursor
 import com.oruke.tagloom.editor.mergeBlockWithPrevious
+import com.oruke.tagloom.editor.redo
+import com.oruke.tagloom.editor.requestFocusTitleEnd
+import com.oruke.tagloom.editor.undo
 import com.oruke.tagloom.editor.updateCodeBlockLanguage
 import com.oruke.tagloom.editor.updateCodeBlockWrap
 import com.oruke.tagloom.editor.wrapsCodeLines
@@ -210,6 +214,21 @@ internal fun EditorCodeField(
                                 }
                                 val commandPressed = event.isCtrlPressed || event.isMetaPressed
                                 when {
+                                    commandPressed && event.isShiftPressed && event.key == Key.Z -> {
+                                        state.redo()
+                                        true
+                                    }
+
+                                    commandPressed && event.key == Key.Z -> {
+                                        state.undo()
+                                        true
+                                    }
+
+                                    commandPressed && event.key == Key.Y -> {
+                                        state.redo()
+                                        true
+                                    }
+
                                     commandPressed && event.key == Key.S -> {
                                         onSaveRequest()
                                         true
@@ -235,8 +254,13 @@ internal fun EditorCodeField(
                                     }
 
                                     event.key == Key.DirectionUp && fieldValue.selection.collapsed && fieldValue.selection.start == 0 -> {
-                                        state.adjacentCursor(block.id, BlockMoveDirection.UP)
-                                            ?.let(onCursorRequest) != null
+                                        val previous = state.adjacentCursor(block.id, BlockMoveDirection.UP)
+                                        if (previous != null) {
+                                            onCursorRequest(previous)
+                                        } else {
+                                            state.requestFocusTitleEnd()
+                                        }
+                                        true
                                     }
 
                                     event.key == Key.DirectionDown && fieldValue.selection.collapsed &&

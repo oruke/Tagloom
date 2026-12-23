@@ -77,6 +77,13 @@ internal fun DiagramBlockEditor(
     var viewMode by remember(block.id) {
         mutableStateOf(if (content.source.isBlank()) DiagramViewMode.SPLIT else DiagramViewMode.PREVIEW)
     }
+    var copied by remember(block.id, content.source) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1_600L)
+            copied = false
+        }
+    }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
@@ -127,12 +134,16 @@ internal fun DiagramBlockEditor(
                     viewMode = DiagramViewMode.SOURCE
                 }
                 Text(
-                    text = "复制",
+                    text = if (copied) "✓ 已复制" else "复制",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { clipboard.setText(AnnotatedString(content.source)) }
+                        .tagloomHandPointer()
+                        .clickable {
+                            clipboard.setText(AnnotatedString(content.source))
+                            copied = true
+                        }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }

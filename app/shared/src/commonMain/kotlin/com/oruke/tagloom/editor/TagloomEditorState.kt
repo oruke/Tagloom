@@ -49,6 +49,21 @@ class TagloomEditorState(
     /** 新建笔记完成后的一次性标题焦点请求，不进入持久化快照。 */
     internal var newNoteTitleFocusId: ObjectId? by mutableStateOf(null)
 
+    /** 撤销/重做触发的一次性正文光标落点请求，不进入持久化快照。 */
+    internal var pendingCursorTarget: EditorCursorTarget? by mutableStateOf(null)
+
+    /** 正文首块按上键回切标题末尾的脉冲计数器。 */
+    internal var pendingTitleFocusVersion: Long by mutableStateOf(0L)
+
+    /** 通过块操作菜单删除内容块时自增，用于触发底部可撤销轻提示。 */
+    internal var blockDeletedEventVersion: Long by mutableStateOf(0L)
+
+    /** 按笔记隔离的内存撤销/重做栈，锁定时清空。 */
+    internal val undoHistory: EditorUndoHistory = EditorUndoHistory()
+
+    /** 当前解锁会话内的多笔记访问历史栈，支持后退/前进穿梭。 */
+    internal val navigationHistory: NoteNavigationHistory = NoteNavigationHistory()
+
     /** 当前选中文档 ID。 */
     var selectedDocumentId: ObjectId? by mutableStateOf(null)
         private set
@@ -78,7 +93,9 @@ class TagloomEditorState(
         internal set
 
     /** 基础属性值编辑入口；最终仍通过当前 Note 快照保存。 */
-    val propertyEditor: EditorPropertyController = EditorPropertyController(timestampProvider, ::updateSelectedNote)
+    val propertyEditor: EditorPropertyController = EditorPropertyController(timestampProvider) { transform ->
+        updateSelectedNote(transform = transform)
+    }
 
     /** 当前选中文档；未选中时为 null。 */
     val selectedDocument: EditorDocument?
@@ -93,14 +110,25 @@ class TagloomEditorState(
         }
 
     /**
-     * 选择一篇既有文档、清空跨文档选区，并补齐可确定的标签 snapshot 默认值。
+     * 选择一篇既有文档、清空跨文档选区、记录访问历史，并补齐可确定的标签 snapshot 默认值。
      *
      * @param documentId 待打开文档 ID。
      */
     fun selectDocument(documentId: ObjectId) {
+        selectDocumentWithoutRecordingHistory(documentId)
+        navigationHistory.visit(documentId)
+    }
+
+    /**
+     * 切换当前文档而不追加访问历史，供历史后退/前进内部复用。
+     *
+     * @param documentId 待打开文档 ID。
+     */
+    internal fun selectDocumentWithoutRecordingHistory(documentId: ObjectId) {
         require(documents.any { document -> document.id == documentId }) { "编辑器文档不存在" }
         selectedDocumentId = documentId
         selection = EditorSelection()
+        pendingCursorTarget = null
         structuredEditError = null
         materializeSelectedSnapshotDefaults()
     }
@@ -146,7 +174,11 @@ class TagloomEditorState(
         blockId: BlockId,
         newText: String,
     ) {
-        updateBlock(blockId) { block ->
+        updateBlock(
+            blockId = blockId,
+            kind = EditorUndoEntryKind.TYPING,
+            coalesceBlockId = blockId,
+        ) { block ->
             val current = block.editableRichText() ?: return@updateBlock block
             block.withEditableRichText(RichTextEditor.replacePlainTextPreservingStyles(current, newText))
         }
@@ -162,7 +194,11 @@ class TagloomEditorState(
         blockId: BlockId,
         newText: String,
     ) {
-        updateBlock(blockId) { block ->
+        updateBlock(
+            blockId = blockId,
+            kind = EditorUndoEntryKind.TYPING,
+            coalesceBlockId = blockId,
+        ) { block ->
             val content = block.content as? CodeBlockContent ?: return@updateBlock block
             block.copy(content = content.copy(text = newText))
         }
@@ -372,9 +408,13 @@ class TagloomEditorState(
         )
         selectedDocumentId = loadedDocuments.firstOrNull()?.id
         selection = EditorSelection()
+        pendingCursorTarget = null
         importWarnings = emptyList()
         activeTabIds.clear()
         structuredEditError = null
+        undoHistory.clear()
+        navigationHistory.clear()
+        selectedDocumentId?.let(navigationHistory::visit)
         materializeSelectedSnapshotDefaults()
     }
 
@@ -392,7 +432,11 @@ class TagloomEditorState(
         val index = documents.indexOfFirst { document -> document.id == previousId }
         require(index >= 0) { "待确认编辑器文档不存在" }
         documents[index] = persistedDocument
-        selectedDocumentId = persistedDocument.id
+        if (selectedDocumentId == previousId) {
+            selectedDocumentId = persistedDocument.id
+        }
+        undoHistory.renameDocumentId(previousId, persistedDocument.id)
+        navigationHistory.renameDocumentId(previousId, persistedDocument.id)
         if (selection.ids.any { id -> persistedDocument.note.blocks.none { it.id == id && !it.deleted } }) {
             selection = EditorSelection()
         }
@@ -407,16 +451,19 @@ class TagloomEditorState(
         propertyDefinitions.clear()
         selectedDocumentId = null
         selection = EditorSelection()
+        pendingCursorTarget = null
         annotationDraft = ""
         linkDraft = ""
         importWarnings = emptyList()
         filterText = ""
         activeTabIds.clear()
         structuredEditError = null
+        undoHistory.clear()
+        navigationHistory.clear()
     }
 
     /**
-     * 从编辑器移除已经 tombstone 或被放弃的文档，并选择下一个可用文档。
+     * 从编辑器移除已经 tombstone 或待延迟提交删除的文档，并选择下一个可用文档。
      *
      * @param documentId 待移除文档 ID。
      */
@@ -426,32 +473,94 @@ class TagloomEditorState(
             return
         }
         documents.removeAt(index)
+        undoHistory.removeDocument(documentId)
         if (selectedDocumentId == documentId) {
             selectedDocumentId = documents.getOrNull(index.coerceAtMost(documents.lastIndex))?.id
             selection = EditorSelection()
+            pendingCursorTarget = null
+            selectedDocumentId?.let(navigationHistory::visit)
         }
     }
 
     /**
-     * 替换当前选中文档的 Note payload。
+     * 将延迟删除暂存区中的文档原位无损还原并重新选中。
      *
+     * @param document 被撤销删除的完整文档。
+     * @param index 原始列表位置。
+     */
+    fun restoreDocument(document: EditorDocument, index: Int) {
+        if (documents.any { it.id == document.id }) {
+            selectDocument(document.id)
+            return
+        }
+        val insertAt = index.coerceIn(0, documents.size)
+        documents.add(insertAt, document)
+        selectDocument(document.id)
+    }
+
+    /**
+     * 替换当前选中文档的 Note payload，并自动维护按笔记隔离的撤销历史。
+     *
+     * @param kind 本次改动类型（连续输入按窗口合并，离散改动独立入栈）。
+     * @param coalesceBlockId 连续输入关联的 Block ID。
+     * @param recordHistory 是否记入用户撤销栈（系统自动物化默认值为 `false`）。
      * @param transform Note 转换函数。
      */
-    internal fun updateSelectedNote(transform: (Note) -> Note) {
+    internal fun updateSelectedNote(
+        kind: EditorUndoEntryKind = EditorUndoEntryKind.DISCRETE,
+        coalesceBlockId: BlockId? = null,
+        recordHistory: Boolean = true,
+        transform: (Note) -> Note,
+    ) {
         val documentId = selectedDocumentId ?: return
+        updateNoteById(
+            documentId = documentId,
+            kind = kind,
+            coalesceBlockId = coalesceBlockId,
+            recordHistory = recordHistory,
+            transform = transform,
+        )
+    }
+
+    /**
+     * 按文档 ID 原地替换任意内存文档的 Note payload，支持侧边栏右键菜单直接重命名或切换 AI 权限。
+     *
+     * @param documentId 目标文档 ID。
+     * @param kind 撤销记录类型。
+     * @param coalesceBlockId 连续输入关联块 ID。
+     * @param recordHistory 是否记入撤销栈。
+     * @param transform Note 转换函数。
+     * @return 发生实质改动时返回 `true`。
+     */
+    internal fun updateNoteById(
+        documentId: ObjectId,
+        kind: EditorUndoEntryKind = EditorUndoEntryKind.DISCRETE,
+        coalesceBlockId: BlockId? = null,
+        recordHistory: Boolean = true,
+        transform: (Note) -> Note,
+    ): Boolean {
         val index = documents.indexOfFirst { document -> document.id == documentId }
-        if (index >= 0) {
-            val current = documents[index]
-            val updated = com.oruke.tagloom.core.model.LinkNotePolicy.protectManualEdits(current.note, transform(current.note))
-            if (updated != current.note) {
-                documents[index] = current.copy(
-                    note = updated,
-                    updatedAt = timestampProvider(),
-                    dirty = true,
-                    draftVersion = current.draftVersion + 1L,
-                )
-            }
+        if (index < 0) return false
+        val current = documents[index]
+        val updated = com.oruke.tagloom.core.model.LinkNotePolicy.protectManualEdits(current.note, transform(current.note))
+        if (updated == current.note) return false
+        if (recordHistory) {
+            val snapshotSelection = if (selectedDocumentId == documentId) selection else EditorSelection()
+            undoHistory.recordBeforeChange(
+                documentId = documentId,
+                beforeNote = current.note,
+                beforeSelection = snapshotSelection,
+                kind = kind,
+                coalesceBlockId = coalesceBlockId,
+            )
         }
+        documents[index] = current.copy(
+            note = updated,
+            updatedAt = timestampProvider(),
+            dirty = true,
+            draftVersion = current.draftVersion + 1L,
+        )
+        return true
     }
 
     /**
@@ -473,13 +582,17 @@ class TagloomEditorState(
      * 更新当前笔记中的指定 Block。
      *
      * @param blockId Block ID。
+     * @param kind 撤销记录策略，默认离散独立入栈。
+     * @param coalesceBlockId 连续输入合并使用的块 ID。
      * @param transform Block 转换函数。
      */
     internal fun updateBlock(
         blockId: BlockId,
+        kind: EditorUndoEntryKind = EditorUndoEntryKind.DISCRETE,
+        coalesceBlockId: BlockId? = null,
         transform: (Block) -> Block,
     ) {
-        updateSelectedNote { note ->
+        updateSelectedNote(kind = kind, coalesceBlockId = coalesceBlockId) { note ->
             note.copy(blocks = note.blocks.map { block -> if (block.id == blockId) transform(block) else block })
         }
     }

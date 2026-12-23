@@ -54,7 +54,10 @@ import com.oruke.tagloom.editor.applyMarkdownShortcut
 import com.oruke.tagloom.editor.editableRichText
 import com.oruke.tagloom.editor.mergeBlockWithPrevious
 import com.oruke.tagloom.editor.pasteMarkdownAtBlock
+import com.oruke.tagloom.editor.redo
+import com.oruke.tagloom.editor.requestFocusTitleEnd
 import com.oruke.tagloom.editor.splitBlock
+import com.oruke.tagloom.editor.undo
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.Res
 import kotlinx.coroutines.launch
@@ -259,6 +262,21 @@ internal fun EditorRichTextField(
                         }
                         val commandPressed = event.isCtrlPressed || event.isMetaPressed
                         when {
+                            commandPressed && event.isShiftPressed && event.key == Key.Z -> {
+                                state.redo()
+                                true
+                            }
+
+                            commandPressed && event.key == Key.Z -> {
+                                state.undo()
+                                true
+                            }
+
+                            commandPressed && event.key == Key.Y -> {
+                                state.redo()
+                                true
+                            }
+
                             commandPressed && event.isShiftPressed && event.key == Key.S -> {
                                 toggleMark(state, InlineMarkTypes.STRIKETHROUGH)
                             }
@@ -336,7 +354,13 @@ internal fun EditorRichTextField(
                             }
 
                             event.key == Key.DirectionUp && fieldValue.selection.collapsed && fieldValue.selection.start == 0 -> {
-                                state.adjacentCursor(block.id, BlockMoveDirection.UP)?.let(onCursorRequest) != null
+                                val previous = state.adjacentCursor(block.id, BlockMoveDirection.UP)
+                                if (previous != null) {
+                                    onCursorRequest(previous)
+                                } else {
+                                    state.requestFocusTitleEnd()
+                                }
+                                true
                             }
 
                             event.key == Key.DirectionDown && fieldValue.selection.collapsed &&

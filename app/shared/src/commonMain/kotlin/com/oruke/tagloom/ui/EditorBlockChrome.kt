@@ -122,6 +122,7 @@ internal fun BlockActionMenus(
             destructive = true,
             onClick = {
                 state.deleteBlockAndFocus(block.id)?.let(onCursorRequest)
+                state.blockDeletedEventVersion += 1L
                 onActionMenuChange(false)
             },
         )

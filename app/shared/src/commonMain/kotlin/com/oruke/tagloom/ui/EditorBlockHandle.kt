@@ -75,60 +75,68 @@ internal fun BlockGutter(
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val handleSize = if (PlatformUsesTouchTargets) 48.dp else 32.dp
     val foldSize = BLOCK_FOLD_BUTTON_SIZE
-    val gutterWidth = if (compactWhenNoFold && foldControl == null) handleSize + 4.dp else BLOCK_GUTTER_WIDTH
+    val gutterWidth = if (compactWhenNoFold && foldControl == null) handleSize + 2.dp else BLOCK_GUTTER_WIDTH
+    val handleEndPadding = if (foldControl != null) foldSize + 4.dp else 2.dp
     val handleOffsetY = firstLineCenter?.let { it - handleSize / 2 } ?: 2.dp
     val foldOffsetY = firstLineCenter?.let { it - foldSize / 2 } ?: 5.dp
-    // 根级块槽位宽度固定，六点手柄与折叠按钮分别与首行中心线垂直对齐，避免可折叠行正文发生缩进错位。
+    // 根级块槽位保持固定宽度以确保正文左缘对齐，同时将操作控件右贴近正文侧边：
+    // 无折叠箭头时六点手柄紧邻正文（避免留出大段空白），有折叠箭头时与箭头紧凑并排。
     Box(
         Modifier.width(gutterWidth),
-        contentAlignment = Alignment.TopStart,
+        contentAlignment = Alignment.TopEnd,
     ) {
         Box(
             Modifier
-                .align(Alignment.TopStart)
-                .offset(y = handleOffsetY)
-                .size(handleSize)
-                .onGloballyPositioned { top = it.positionInRoot().y }
-                .testTag("block-handle-${blockId.value}")
-                .alpha(opacity).clip(shape)
-                .background(
-                    when {
-                        lifted || pressed -> accent.copy(alpha = 0.12f)
-                        hovered || focused -> ink.copy(alpha = 0.09f)
-                        else -> Color.Transparent
-                    }
-                )
-                .border(1.dp, if (focused) accent else Color.Transparent, shape)
-                .hoverable(interaction)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .pointerInput(blockId, drag) {
-                    detectDragGestures(
-                        onDragStart = { position -> drag?.start(blockId, top + position.y) },
-                        onDrag = { change, delta -> change.consume(); drag?.dragBy(delta.y) },
-                        onDragEnd = { drag?.finish() },
-                        onDragCancel = { drag?.finish(cancel = true) },
-                    )
-                }
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onOpenActions
-                )
-                .semantics { contentDescription = description },
-            contentAlignment = Alignment.Center,
+                .align(Alignment.TopEnd)
+                .padding(end = handleEndPadding),
         ) {
-            Canvas(Modifier.size(14.dp, 18.dp)) {
-                for (column in 0..1) for (row in 0..2) {
-                    drawCircle(
-                        if (lifted) accent else ink, 1.35.dp.toPx(),
-                        Offset(
-                            size.width / 2 + (column - 0.5f) * 5.dp.toPx(),
-                            size.height / 2 + (row - 1) * 5.dp.toPx()
-                        )
+            Box(
+                Modifier
+                    .offset(y = handleOffsetY)
+                    .size(handleSize)
+                    .onGloballyPositioned { top = it.positionInRoot().y }
+                    .testTag("block-handle-${blockId.value}")
+                    .alpha(opacity).clip(shape)
+                    .background(
+                        when {
+                            lifted || pressed -> accent.copy(alpha = 0.12f)
+                            hovered || focused -> ink.copy(alpha = 0.09f)
+                            else -> Color.Transparent
+                        }
                     )
+                    .border(1.dp, if (focused) accent else Color.Transparent, shape)
+                    .hoverable(interaction)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .pointerInput(blockId, drag) {
+                        detectDragGestures(
+                            onDragStart = { position -> drag?.start(blockId, top + position.y) },
+                            onDrag = { change, delta -> change.consume(); drag?.dragBy(delta.y) },
+                            onDragEnd = { drag?.finish() },
+                            onDragCancel = { drag?.finish(cancel = true) },
+                        )
+                    }
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onOpenActions
+                    )
+                    .semantics { contentDescription = description },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(14.dp, 18.dp)) {
+                    for (column in 0..1) for (row in 0..2) {
+                        drawCircle(
+                            if (lifted) accent else ink, 1.35.dp.toPx(),
+                            Offset(
+                                size.width / 2 + (column - 0.5f) * 5.dp.toPx(),
+                                size.height / 2 + (row - 1) * 5.dp.toPx()
+                            )
+                        )
+                    }
                 }
             }
+            menu()
         }
         if (foldControl != null) {
             foldControl(
@@ -138,6 +146,5 @@ internal fun BlockGutter(
                     .offset(y = foldOffsetY),
             )
         }
-        menu()
     }
 }

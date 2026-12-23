@@ -100,6 +100,7 @@ internal fun WorkspaceSessionShell(
         LocalPropertyOptionCatalog provides controller.propertyOptions,
         LocalWorkspaceAgentHarness provides controller.agentHarness,
         LocalWorkspaceAttachments provides controller.gateway.attachments,
+        LocalWorkspaceNoteActions provides controller.noteActions,
     ) {
         Box(Modifier.fillMaxSize()) {
             TagloomWorkspaceScreen(
@@ -180,6 +181,7 @@ internal fun WorkspaceSessionShell(
                     coroutineScope.launch { controller.createFreePropertyOptionAndSelect(propertyId, label) }
                 },
                 saving = controller.busy && selectedDocument?.dirty == true,
+                onLockWorkspace = onLock,
                 modifier = Modifier.fillMaxSize(),
             )
 

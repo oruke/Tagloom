@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -58,6 +59,8 @@ import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.OutlineHeadingItem
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.editor.peekBackDocument
+import com.oruke.tagloom.editor.peekForwardDocument
 import com.oruke.tagloom.editor.resolveNoteAiAccessPolicy
 import com.oruke.tagloom.platform.DocumentExportFormat
 import com.oruke.tagloom.ui.search.LocalNoteSearch
@@ -93,7 +96,12 @@ import tagloom.app.shared.generated.resources.editor_topbar_outline_empty
 import tagloom.app.shared.generated.resources.editor_topbar_outline_open
 import tagloom.app.shared.generated.resources.editor_topbar_scroll_to_top
 import tagloom.app.shared.generated.resources.ic_ai_organize
+import tagloom.app.shared.generated.resources.ic_arrow_back
 import tagloom.app.shared.generated.resources.ic_export
+import tagloom.app.shared.generated.resources.editor_nav_back
+import tagloom.app.shared.generated.resources.editor_nav_back_to
+import tagloom.app.shared.generated.resources.editor_nav_forward
+import tagloom.app.shared.generated.resources.editor_nav_forward_to
 import tagloom.app.shared.generated.resources.ic_more
 import tagloom.app.shared.generated.resources.ic_outline
 import tagloom.app.shared.generated.resources.ic_sparkle
@@ -162,6 +170,8 @@ internal fun EditorStickyTopBar(
     searchMenu: (@Composable () -> Unit)? = null,
     workspaceMenu: (@Composable () -> Unit)? = null,
     searchEntryModifier: Modifier = Modifier,
+    onNavigateBack: (() -> Unit)? = null,
+    onNavigateForward: (() -> Unit)? = null,
 ) {
     var exportMenuOpen by remember(document.id) { mutableStateOf(false) }
     val agentController = LocalWorkspaceAgentHarness.current?.takeIf { it.available }
@@ -198,6 +208,56 @@ internal fun EditorStickyTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            // 0. 左侧历史穿梭按钮组（Alt+← / Alt+→，悬停展示目标笔记标题，无历史时柔和禁用占位零跳动）。
+            if (onNavigateBack != null && onNavigateForward != null && !isDiffReview) {
+                val backDoc = state.peekBackDocument()
+                val forwardDoc = state.peekForwardDocument()
+                val untitledFallback = stringResource(Res.string.editor_sidebar_untitled_note)
+                val backTooltip = backDoc?.let { doc ->
+                    stringResource(Res.string.editor_nav_back_to, doc.note.title.trim().ifEmpty { untitledFallback })
+                } ?: stringResource(Res.string.editor_nav_back)
+                val forwardTooltip = forwardDoc?.let { doc ->
+                    stringResource(Res.string.editor_nav_forward_to, doc.note.title.trim().ifEmpty { untitledFallback })
+                } ?: stringResource(Res.string.editor_nav_forward)
+
+                Row(
+                    modifier = Modifier.padding(end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    EditorTopBarIconButton(
+                        tooltip = backTooltip,
+                        contentDescription = stringResource(Res.string.editor_nav_back),
+                        enabled = backDoc != null,
+                        buttonSize = 26.dp,
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("editor-nav-back"),
+                    ) { tint ->
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_arrow_back),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = tint,
+                        )
+                    }
+                    EditorTopBarIconButton(
+                        tooltip = forwardTooltip,
+                        contentDescription = stringResource(Res.string.editor_nav_forward),
+                        enabled = forwardDoc != null,
+                        buttonSize = 26.dp,
+                        onClick = onNavigateForward,
+                        modifier = Modifier.testTag("editor-nav-forward"),
+                    ) { tint ->
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_arrow_back),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp).rotate(180f),
+                            tint = tint,
+                        )
+                    }
+                }
+            }
+
             // 1. 左侧动态上下文区：顶处展示「笔记 / 保存状态」，滚过标题后平滑切为可点回顶的当前笔记标题。
             Box(
                 modifier = Modifier

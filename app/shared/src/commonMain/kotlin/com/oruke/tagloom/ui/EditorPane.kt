@@ -93,11 +93,25 @@ internal fun EditorPane(
     modifier: Modifier = Modifier,
     searchMenu: (@Composable () -> Unit)? = null,
     workspaceMenu: (@Composable () -> Unit)? = null,
+    outlineToggleSignal: Long = 0L,
+    onNavigateBack: (() -> Unit)? = null,
+    onNavigateForward: (() -> Unit)? = null,
+    onOpenShortcuts: (() -> Unit)? = null,
 ) {
     var cursorRequest by remember(document.id) { mutableStateOf<EditorCursorTarget?>(null) }
     var commandMenuBlockId by remember(document.id) { mutableStateOf<BlockId?>(null) }
     val foldState = remember(document.id) { EditorFoldState() }
     var outlinePinned by remember(document.id) { mutableStateOf(false) }
+    LaunchedEffect(state.pendingCursorTarget) {
+        val pending = state.pendingCursorTarget ?: return@LaunchedEffect
+        cursorRequest = pending
+        state.pendingCursorTarget = null
+    }
+    LaunchedEffect(outlineToggleSignal) {
+        if (outlineToggleSignal > 0L) {
+            outlinePinned = !outlinePinned
+        }
+    }
     val paneScope = rememberCoroutineScope()
     val allVisibleBlocks = state.visibleEditorBlocks(document.note)
     val rootBlocks = state.visibleRootEditorBlocks(document.note)
@@ -300,6 +314,8 @@ internal fun EditorPane(
                                         searchMenu = searchMenu,
                                         workspaceMenu = workspaceMenu,
                                         searchEntryModifier = searchEntryModifier,
+                                        onNavigateBack = onNavigateBack,
+                                        onNavigateForward = onNavigateForward,
                                     )
                                     Row(Modifier.weight(1f).fillMaxWidth()) {
                                         Box(Modifier.weight(1f).fillMaxSize()) {
@@ -385,6 +401,7 @@ internal fun EditorPane(
                                             }
                                             DocumentTimestamps(
                                                 document = document,
+                                                onOpenShortcuts = onOpenShortcuts,
                                                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp),
                                             )
                                         }

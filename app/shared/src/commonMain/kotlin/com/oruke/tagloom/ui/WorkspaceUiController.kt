@@ -116,6 +116,9 @@ internal class WorkspaceUiController(
     /** 统一编排 Note 保存与自动保存版本去重。 */
     private val noteSaveDelegate = WorkspaceNoteSaveDelegate(gateway, editorState) { links.onNoteSaved(it) }
 
+    /** 统一编排延迟可撤销删除、任意笔记落盘与命令面板全文检索。 */
+    val noteActions = WorkspaceNoteActionsDelegate(gateway, editorState, searchEngine) { id -> searchHits = searchHits.filterNot { it.noteId == id } }
+
     /** 链接录入与网络任务独立于文件保存，仍复用同一网关与编辑草稿。 */
     val links = WorkspaceLinkController(gateway, editorState) { while (busy) kotlinx.coroutines.delay(10) }
 
@@ -397,6 +400,8 @@ internal class WorkspaceUiController(
      * 锁定工作区，并在 Gateway 销毁密钥后清空全部 Compose 明文状态。
      */
     suspend fun lock() = runOperation {
+        noteActions.commitPendingDelete()
+        noteActions.clear()
         workspaceSessionMarker = Any()
         links.clear()
         propertyOptions.clear()

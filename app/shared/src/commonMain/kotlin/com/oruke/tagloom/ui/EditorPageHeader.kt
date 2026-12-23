@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -50,6 +51,8 @@ import com.oruke.tagloom.editor.EditorCursorTarget
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.editor.redo
+import com.oruke.tagloom.editor.undo
 import com.oruke.tagloom.editor.search.NoteSearchField
 import com.oruke.tagloom.editor.search.NoteSearchTarget
 import com.oruke.tagloom.platform.WorkspaceNoteOrganizeOutcome
@@ -99,6 +102,11 @@ internal fun PageHeader(
             state.newNoteTitleFocusId = null
         }
     }
+    LaunchedEffect(state.pendingTitleFocusVersion) {
+        if (state.pendingTitleFocusVersion > 0L) {
+            runCatching { titleFocus.requestFocus() }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
         LocalWorkspaceAgentHarness.current?.let { agentController ->
             val banner = agentController.saveOrganizeBanner
@@ -132,12 +140,27 @@ internal fun PageHeader(
                             return@onPreviewKeyEvent false
                         }
                         when {
+                            (event.isCtrlPressed || event.isMetaPressed) && event.isShiftPressed && event.key == Key.Z -> {
+                                state.redo()
+                                true
+                            }
+
+                            (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.Z -> {
+                                state.undo()
+                                true
+                            }
+
+                            (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.Y -> {
+                                state.redo()
+                                true
+                            }
+
                             (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.S -> {
                                 onSaveRequest()
                                 true
                             }
 
-                            event.key == Key.Enter && firstBlock != null -> {
+                            (event.key == Key.Enter || event.key == Key.DirectionDown) && firstBlock != null -> {
                                 onCursorRequest(EditorCursorTarget(firstBlock.id, 0))
                                 true
                             }

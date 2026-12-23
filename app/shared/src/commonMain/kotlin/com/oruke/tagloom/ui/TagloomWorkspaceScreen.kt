@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,29 +27,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.workspace.LinkNoteSchemas
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
+import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.applyFreePropertyOption
 import com.oruke.tagloom.editor.bindPropertyToTag
+import com.oruke.tagloom.editor.canNavigateBack
+import com.oruke.tagloom.editor.canNavigateForward
+import com.oruke.tagloom.editor.canRedo
+import com.oruke.tagloom.editor.canUndo
 import com.oruke.tagloom.editor.createDocumentWithSupertag
 import com.oruke.tagloom.editor.createTagDefinitionDraft
+import com.oruke.tagloom.editor.navigateBack
+import com.oruke.tagloom.editor.navigateForward
 import com.oruke.tagloom.editor.planFreePropertyOption
+import com.oruke.tagloom.editor.redo
 import com.oruke.tagloom.editor.search.NoteSearchState
 import com.oruke.tagloom.editor.setAppliedObjectType
 import com.oruke.tagloom.editor.setPropertyAttached
+import com.oruke.tagloom.editor.undo
 import com.oruke.tagloom.editor.upsertPropertyDefinition
 import com.oruke.tagloom.editor.upsertTagDefinition
 import com.oruke.tagloom.platform.DocumentExportFormat
@@ -57,6 +61,7 @@ import com.oruke.tagloom.platform.DocumentFileGateway
 import com.oruke.tagloom.platform.WorkspaceStorageMode
 import com.oruke.tagloom.ui.search.handleNoteSearchKeyEvent
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
@@ -80,14 +85,20 @@ internal fun TagloomWorkspaceScreen(
     workspaceMenu: (@Composable () -> Unit)? = null,
     settingsContent: (@Composable (() -> Unit) -> Unit)? = null,
     onRequestAgentSettings: (() -> Unit)? = null,
+    onLockWorkspace: (() -> Unit)? = null,
     storageMode: WorkspaceStorageMode = WorkspaceStorageMode.LOCAL,
 ) {
     val linkController = LocalWorkspaceLinks.current
     val agentController = LocalWorkspaceAgentHarness.current
+    val noteActions = LocalWorkspaceNoteActions.current
     val linkSavedMessage = stringResource(Res.string.link_saved)
     val linkReusedMessage = stringResource(Res.string.link_reused)
     val linkUndoLabel = stringResource(Res.string.link_undo)
     val linkUndoFailed = stringResource(Res.string.link_undo_failed)
+    val untitledNoteLabel = stringResource(Res.string.editor_sidebar_untitled_note)
+    val blockDeletedMessage = stringResource(Res.string.editor_block_deleted_toast)
+    val undoActionLabel = stringResource(Res.string.editor_action_undo)
+    val noteRestoredMessage = stringResource(Res.string.editor_note_restored_toast)
     ConfigureEditorContentNames(state)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -102,6 +113,17 @@ internal fun TagloomWorkspaceScreen(
             snackbarHostState.showSnackbar(linkUndoFailed)
         }
     }
+    LaunchedEffect(state.blockDeletedEventVersion) {
+        if (state.blockDeletedEventVersion <= 0L) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = blockDeletedMessage,
+            actionLabel = undoActionLabel,
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            state.undo()
+        }
+    }
 
     val searchFocusRequester = remember { FocusRequester() }
     var settingsSelected by rememberSaveable { mutableStateOf(false) }
@@ -109,7 +131,19 @@ internal fun TagloomWorkspaceScreen(
     var tagRequest by remember { mutableStateOf<SupertagEditRequest?>(null) }
     var pickerOpen by remember { mutableStateOf(false) }
     var createAfterTag by remember { mutableStateOf(false) }
+    var commandPaletteOpen by remember { mutableStateOf(false) }
+    var commandPaletteInitialQuery by remember { mutableStateOf("") }
+    var shortcutsDialogOpen by remember { mutableStateOf(false) }
+    var outlineToggleSignal by remember { mutableLongStateOf(0L) }
     val tagController = remember(state, supertagController) { supertagController ?: WorkspaceSupertagController(null, state) }
+
+    val openCommandPalette: (String) -> Unit = { initialQuery ->
+        commandPaletteInitialQuery = initialQuery
+        commandPaletteOpen = true
+    }
+    val notifyToast: (String) -> Unit = { message ->
+        coroutineScope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
+    }
 
     val dismissSpecialPages = {
         linkController?.collection?.close()
@@ -193,6 +227,137 @@ internal fun TagloomWorkspaceScreen(
         state.applyFreePropertyOption(plan.definition, plan.optionId)
     }
     val createDocument = { if (!tagController.busy) pickerOpen = true; Unit }
+    val navigateBackAction: () -> Unit = {
+        if (!tagController.busy && state.canNavigateBack) {
+            dismissSpecialPages()
+            agentController?.fullScreenAgentActive = false
+            agentController?.allNotesPageActive = false
+            agentController?.memoryCenterPageActive = false
+            state.navigateBack()
+        }
+    }
+    val navigateForwardAction: () -> Unit = {
+        if (!tagController.busy && state.canNavigateForward) {
+            dismissSpecialPages()
+            agentController?.fullScreenAgentActive = false
+            agentController?.allNotesPageActive = false
+            agentController?.memoryCenterPageActive = false
+            state.navigateForward()
+        }
+    }
+    val requestDeleteNote: (EditorDocument) -> Unit = { target ->
+        coroutineScope.launch {
+            val displayTitle = target.note.title.trim().ifEmpty { untitledNoteLabel }
+            val deletedMessage = getString(Res.string.editor_note_deleted_toast, displayTitle)
+            if (noteActions != null) {
+                val staged = noteActions.stageDeleteNote(target.id) ?: return@launch
+                agentController?.syncRecentNotes()
+                val result = snackbarHostState.showSnackbar(
+                    message = deletedMessage,
+                    actionLabel = undoActionLabel,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    if (noteActions.undoPendingDelete() != null) {
+                        agentController?.syncRecentNotes()
+                        snackbarHostState.showSnackbar(noteRestoredMessage, duration = SnackbarDuration.Short)
+                    }
+                } else {
+                    noteActions.commitPendingDelete(staged.document.id)
+                }
+            } else {
+                val removedIndex = state.documents.indexOfFirst { it.id == target.id }
+                if (removedIndex < 0) return@launch
+                state.removeDocument(target.id)
+                agentController?.syncRecentNotes()
+                val result = snackbarHostState.showSnackbar(
+                    message = deletedMessage,
+                    actionLabel = undoActionLabel,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    state.restoreDocument(target, removedIndex)
+                    agentController?.syncRecentNotes()
+                    snackbarHostState.showSnackbar(noteRestoredMessage, duration = SnackbarDuration.Short)
+                }
+            }
+        }
+    }
+    val exportDocument: (EditorDocument, DocumentExportFormat) -> Unit = { targetDoc, format ->
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(exportUnavailableMessage) }
+        } else {
+            coroutineScope.launch {
+                val exported = runCatching {
+                    gateway.exportDocument(
+                        DocumentExportRequest(
+                            suggestedBaseName = targetDoc.note.title.toSafeFileBaseName(),
+                            note = targetDoc.note,
+                            format = format,
+                        ),
+                    )
+                }.getOrElse {
+                    snackbarHostState.showSnackbar(exportFailedMessage)
+                    false
+                }
+                if (exported) snackbarHostState.showSnackbar(requireNotNull(exportSuccessMessages[format]))
+            }
+        }
+    }
+
+    val paletteActions = rememberWorkspacePaletteActions(
+        state = state,
+        coroutineScope = coroutineScope,
+        hasAgentHarness = agentController?.available == true,
+        hasCurrentDocument = document != null,
+        onCreateDocument = createDocument,
+        onCreateThread = agentController?.takeIf { it.available }?.let { ac ->
+            {
+                dismissSpecialPages()
+                coroutineScope.launch { ac.startNewThread(incognito = false, openFullScreen = true) }
+            }
+        },
+        onToggleCompanion = agentController?.takeIf { it.available }?.let { ac ->
+            {
+                dismissSpecialPages()
+                ac.toggleCompanionPane()
+            }
+        },
+        onToggleOutline = document?.let {
+            {
+                dismissSpecialPages()
+                agentController?.fullScreenAgentActive = false
+                agentController?.allNotesPageActive = false
+                agentController?.memoryCenterPageActive = false
+                outlineToggleSignal += 1L
+            }
+        },
+        onOpenAllNotes = agentController?.let { ac ->
+            { dismissSpecialPages(); ac.openAllNotesPage() }
+        },
+        onOpenMemoryCenter = agentController?.let { ac ->
+            { dismissSpecialPages(); ac.openMemoryCenterPage() }
+        },
+        onOpenLinks = linkController?.takeIf { it.available }?.let { lc ->
+            { dismissSpecialPages(); lc.collection.showAll() }
+        },
+        onOpenSupertags = {
+            if (!tagController.busy) {
+                dismissSpecialPages()
+                librarySelected = true
+                tagController.clearError()
+            }
+        },
+        onOpenSettings = settingsContent?.let {
+            { if (!tagController.busy) { dismissSpecialPages(); settingsSelected = true } }
+        },
+        onOpenShortcuts = { shortcutsDialogOpen = true },
+        onExportMarkdown = document?.takeIf { documentFileGateway != null }?.let { targetDoc ->
+            { exportDocument(targetDoc, DocumentExportFormat.MARKDOWN) }
+        },
+        onLockWorkspace = onLockWorkspace,
+    )
 
     CompositionLocalProvider(LocalSupertagEditor provides openTag) {
         Box(modifier.fillMaxSize()) {
@@ -204,27 +369,37 @@ internal fun TagloomWorkspaceScreen(
                     agentController?.allNotesPageActive != true &&
                     agentController?.memoryCenterPageActive != true
 
+                val shortcutActions = WorkspaceGlobalShortcutActions(
+                    isEditingNoteView = isEditingNoteView,
+                    canUndo = state.canUndo,
+                    canRedo = state.canRedo,
+                    hasAgentHarness = agentController?.available == true,
+                    onCreateDocument = createDocument,
+                    onOpenCommandPalette = openCommandPalette,
+                    onToggleShortcutsHelp = { shortcutsDialogOpen = !shortcutsDialogOpen },
+                    onToggleCompanion = {
+                        dismissSpecialPages()
+                        agentController?.toggleCompanionPane()
+                    },
+                    onUndo = { state.undo() },
+                    onRedo = { state.redo() },
+                    onNavigateBack = navigateBackAction,
+                    onNavigateForward = navigateForwardAction,
+                )
+
                 val navigationModifier = Modifier
                     .fillMaxSize()
                     .focusRequester(workspaceFocus)
                     .focusable()
+                    .onWorkspaceMouseNavigation(
+                        onNavigateBack = navigateBackAction,
+                        onNavigateForward = navigateForwardAction,
+                    )
                     .onPreviewKeyEvent { event ->
                         if (handleNoteSearchKeyEvent(event, noteSearch, isEditingNoteView, closeNoteSearch)) {
                             return@onPreviewKeyEvent true
                         }
-                        if (event.type != KeyEventType.KeyDown || (!event.isCtrlPressed && !event.isMetaPressed)) {
-                            return@onPreviewKeyEvent false
-                        }
-                        when (event.key) {
-                            Key.N -> { createDocument(); true }
-                            Key.K -> if (showDesktopShortcutSearch) { searchFocusRequester.requestFocus(); true } else false
-                            Key.J -> if (agentController?.available == true) {
-                                dismissSpecialPages()
-                                agentController.toggleCompanionPane()
-                                true
-                            } else false
-                            else -> false
-                        }
+                        handleWorkspaceGlobalKeyEvent(event, shortcutActions)
                     }
 
                 WorkspaceDualFormStage(
@@ -288,6 +463,12 @@ internal fun TagloomWorkspaceScreen(
                             },
                             memoryCenterSelected = !inOverlaySubpage && agentController?.memoryCenterPageActive == true && agentController.fullScreenAgentActive != true,
                             onDismissSpecialPages = { onCloseDrawer(); dismissSpecialPages() },
+                            onOpenCommandPalette = {
+                                onCloseDrawer()
+                                openCommandPalette("")
+                            },
+                            onDeleteDocument = requestDeleteNote,
+                            onNotify = notifyToast,
                         )
                     },
                 ) { isCompact, showNavButton, onToggleNav ->
@@ -405,28 +586,7 @@ internal fun TagloomWorkspaceScreen(
                                         if (controller.operationFailed) snackbarHostState.showSnackbar(databaseOperationFailed)
                                     }
                                 },
-                                onExport = { format ->
-                                    val gateway = documentFileGateway
-                                    if (gateway == null) {
-                                        coroutineScope.launch { snackbarHostState.showSnackbar(exportUnavailableMessage) }
-                                    } else {
-                                        coroutineScope.launch {
-                                            val exported = runCatching {
-                                                gateway.exportDocument(
-                                                    DocumentExportRequest(
-                                                        suggestedBaseName = document.note.title.toSafeFileBaseName(),
-                                                        note = document.note,
-                                                        format = format,
-                                                    ),
-                                                )
-                                            }.getOrElse {
-                                                snackbarHostState.showSnackbar(exportFailedMessage)
-                                                false
-                                            }
-                                            if (exported) snackbarHostState.showSnackbar(requireNotNull(exportSuccessMessages[format]))
-                                        }
-                                    }
-                                },
+                                onExport = { format -> exportDocument(document, format) },
                                 onSaveRequest = onSaveRequest,
                                 onWorkspaceMenuRequest = onWorkspaceMenuRequest,
                                 onSaveTagDefinition = saveTagDefinition,
@@ -436,6 +596,10 @@ internal fun TagloomWorkspaceScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 searchMenu = searchMenu,
                                 workspaceMenu = workspaceMenu,
+                                outlineToggleSignal = outlineToggleSignal,
+                                onNavigateBack = navigateBackAction,
+                                onNavigateForward = navigateForwardAction,
+                                onOpenShortcuts = { shortcutsDialogOpen = true },
                             )
                         }
                     }
@@ -456,6 +620,31 @@ internal fun TagloomWorkspaceScreen(
                     )
                 }
                 if (linkController != null) StandaloneLinkEntry(state, linkController)
+            }
+            if (commandPaletteOpen) {
+                CommandPaletteDialog(
+                    state = state,
+                    initialQuery = commandPaletteInitialQuery,
+                    actions = paletteActions,
+                    onSelectNote = { noteId ->
+                        commandPaletteOpen = false
+                        if (!tagController.busy) {
+                            dismissSpecialPages()
+                            if (agentController != null) {
+                                agentController.selectNoteFromSidebarRecent(noteId)
+                                agentController.promoteRecentNote(noteId)
+                            } else {
+                                state.selectDocument(noteId)
+                            }
+                        }
+                    },
+                    onDismiss = { commandPaletteOpen = false },
+                )
+            }
+            if (shortcutsDialogOpen) {
+                ShortcutCheatSheetDialog(
+                    onDismiss = { shortcutsDialogOpen = false },
+                )
             }
             if (settingsSelected && settingsContent != null) {
                 settingsContent { settingsSelected = false }

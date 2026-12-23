@@ -71,6 +71,13 @@ internal fun CodeDiffBlockEditor(
 ) {
     var preferSplit by remember(block.id) { mutableStateOf(true) }
     var editing by remember(block.id) { mutableStateOf(content.before.isEmpty() && content.after.isEmpty()) }
+    var copied by remember(block.id, content.after) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1_600L)
+            copied = false
+        }
+    }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val diff = remember(content.before, content.after) { CodeDiffEngine.compute(content.before, content.after) }
@@ -136,10 +143,13 @@ internal fun CodeDiffBlockEditor(
                         onClick = { editing = !editing },
                     )
                     CodeDiffHeaderPill(
-                        label = "复制新代码",
-                        selected = false,
+                        label = if (copied) "✓ 已复制" else "复制新代码",
+                        selected = copied,
                         tag = "code-diff-copy-after-${block.id.value}",
-                        onClick = { clipboard.setText(AnnotatedString(content.after)) },
+                        onClick = {
+                            clipboard.setText(AnnotatedString(content.after))
+                            copied = true
+                        },
                     )
                 }
 

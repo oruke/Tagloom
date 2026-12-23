@@ -352,7 +352,7 @@ private fun TagloomEditorState.materializePendingSnapshotDefaults(note: Note): N
  * 该动作只更新内存 Note 并标记为待保存，随后仍由统一自动保存链路写入加密对象快照。
  */
 fun TagloomEditorState.materializeSelectedSnapshotDefaults() {
-    updateSelectedNote { note -> materializePendingSnapshotDefaults(note) }
+    updateSelectedNote(recordHistory = false) { note -> materializePendingSnapshotDefaults(note) }
 }
 
 /**
