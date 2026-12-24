@@ -33,6 +33,7 @@ import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.workspace.LinkNoteSchemas
+import com.oruke.tagloom.core.workspace.PresetNoteTypeBundle
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
@@ -91,6 +92,7 @@ internal fun TagloomWorkspaceScreen(
     val linkController = LocalWorkspaceLinks.current
     val agentController = LocalWorkspaceAgentHarness.current
     val noteActions = LocalWorkspaceNoteActions.current
+    val dateTimeSettings = LocalDateTimeSettings.current
     val linkSavedMessage = stringResource(Res.string.link_saved)
     val linkReusedMessage = stringResource(Res.string.link_reused)
     val linkUndoLabel = stringResource(Res.string.link_undo)
@@ -168,9 +170,21 @@ internal fun TagloomWorkspaceScreen(
         if (definition.id == LinkNoteSchemas.TYPE_ID && linkController?.available == true) {
             linkController.begin()
         } else {
-            state.createDocumentWithSupertag(definition.id)
+            val (localDate, isoNow) = resolveCurrentLocalDateAndIso(dateTimeSettings)
+            state.createDocumentWithSupertag(
+                tagId = definition.id,
+                initialLocalDate = localDate,
+                initialDateTimeIso = isoNow,
+            )
             state.newNoteTitleFocusId = state.selectedDocumentId
             state.selectedDocumentId?.let { agentController?.promoteRecentNote(it) }
+        }
+    }
+    val createWithPreset: (PresetNoteTypeBundle) -> Unit = { bundle ->
+        pickerOpen = false
+        coroutineScope.launch {
+            val enabled = tagController.enablePreset(bundle) ?: return@launch
+            createWithTag(enabled)
         }
     }
     val openAgentSettingsAction = {
@@ -503,6 +517,15 @@ internal fun TagloomWorkspaceScreen(
                                 onCreate = { openTag(state.createTagDefinitionDraft(""), false) },
                                 onEdit = { openTag(it, false) },
                                 onBack = { librarySelected = false },
+                                onCreateNoteWithTag = createWithTag,
+                                onPresetEnabled = { enabledName ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            getString(Res.string.supertag_preset_enabled_toast, enabledName),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
+                                },
                             )
                         }
                         agentController?.fullScreenAgentActive == true -> {
@@ -617,6 +640,7 @@ internal fun TagloomWorkspaceScreen(
                             pickerOpen = false; dismissSpecialPages(); librarySelected = true
                         },
                         onDismiss = { pickerOpen = false },
+                        onSelectPreset = createWithPreset,
                     )
                 }
                 if (linkController != null) StandaloneLinkEntry(state, linkController)

@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -48,6 +50,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.painterResource
 
 /**
  * 渲染统一细描边轻量分组容器（Linear / Craft 风格），单层声明边界而不叠加厚重阴影。
@@ -367,6 +371,7 @@ internal fun TagloomCompactTextField(
  * @param text 按钮文案。
  * @param onClick 点击回调。
  * @param enabled 是否启用。
+ * @param leadingIcon 可选前置矢量图标，使用独立图标而非拼接文本符号以保持无障碍与语义纯洁。
  * @param modifier 外部修饰符。
  */
 @Composable
@@ -374,6 +379,7 @@ internal fun TagloomPrimaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    leadingIcon: DrawableResource? = null,
     modifier: Modifier = Modifier,
 ) {
     Button(
@@ -384,6 +390,14 @@ internal fun TagloomPrimaryButton(
         modifier = modifier.height(34.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                painter = painterResource(leadingIcon),
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+        }
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -394,6 +408,7 @@ internal fun TagloomPrimaryButton(
  * @param text 按钮文案。
  * @param onClick 点击回调。
  * @param enabled 是否启用。
+ * @param leadingIcon 可选前置矢量图标。
  * @param modifier 外部修饰符。
  */
 @Composable
@@ -401,6 +416,7 @@ internal fun TagloomSecondaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    leadingIcon: DrawableResource? = null,
     modifier: Modifier = Modifier,
 ) {
     OutlinedButton(
@@ -415,6 +431,14 @@ internal fun TagloomSecondaryButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         modifier = modifier.height(34.dp),
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                painter = painterResource(leadingIcon),
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+        }
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
 }

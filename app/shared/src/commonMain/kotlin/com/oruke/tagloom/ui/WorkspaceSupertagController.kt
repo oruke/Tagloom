@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.TagDefinition
+import com.oruke.tagloom.core.workspace.PresetNoteTypeBundle
+import com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.referencesSupertag
@@ -66,6 +68,43 @@ internal class WorkspaceSupertagController(
             false
         } finally {
             busy = false
+        }
+    }
+
+    /**
+     * 按需启用一个系统预置笔记类型：仅写入工作区尚缺失的共享或专属属性，再确认保存类型定义。
+     *
+     * 若工作区中已存在同 ID 类型则直接复用；若用户此前手动创建了同名自定义类型，自动为预置名追加编号避免冲突。
+     *
+     * @param bundle 目标预置类型完整定义包。
+     * @return 启用成功后的已确认 [TagDefinition]；执行中或事务失败时返回 `null`。
+     */
+    suspend fun enablePreset(bundle: PresetNoteTypeBundle): TagDefinition? {
+        editor.tagDefinitions.firstOrNull { it.id == bundle.tag.id }?.let { return it }
+        val existingPropertyIds = editor.propertyDefinitions.mapTo(mutableSetOf()) { it.id }
+        val missingProperties = PresetNoteTypeSchemas.resolveMissingProperties(bundle, existingPropertyIds)
+        val uniqueName = resolveUniquePresetName(bundle.tag.name)
+        val tagToSave = if (uniqueName == bundle.tag.name) bundle.tag else bundle.tag.copy(name = uniqueName)
+        return if (save(tagToSave, missingProperties, attach = false)) {
+            editor.tagDefinitions.firstOrNull { it.id == tagToSave.id } ?: tagToSave
+        } else {
+            null
+        }
+    }
+
+    /**
+     * 在已有工作区类型目录中避免同名冲突，优先保留原始预置名称。
+     *
+     * @param baseName 预置类型的本地化名称。
+     * @return 工作区内不区分大小写唯一的类型名称。
+     */
+    private fun resolveUniquePresetName(baseName: String): String {
+        if (editor.tagDefinitions.none { it.name.equals(baseName, ignoreCase = true) }) return baseName
+        var suffix = 2
+        while (true) {
+            val candidate = "$baseName $suffix"
+            if (editor.tagDefinitions.none { it.name.equals(candidate, ignoreCase = true) }) return candidate
+            suffix += 1
         }
     }
 

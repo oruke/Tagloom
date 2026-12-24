@@ -1,5 +1,6 @@
 package com.oruke.tagloom.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,8 +82,9 @@ internal fun TagBindingDraftEditor(
     )
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("supertag-property-${draft.propertyId.value}"),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, tagloomSubtleDividerColor()),
     ) {
         Column(
             modifier = Modifier.padding(4.dp),
@@ -172,14 +174,14 @@ private fun DefaultPolicyEditor(
     var policyMenuOpen by remember(draft.propertyId) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Box {
-            OutlinedButton(onClick = { policyMenuOpen = true }, enabled = enabled) {
-                Text(
-                    stringResource(
-                        Res.string.editor_tag_default_value_prefix,
-                        draft.defaultPolicy.localizedDisplayName(),
-                    ),
-                )
-            }
+            TagloomSecondaryButton(
+                text = stringResource(
+                    Res.string.editor_tag_default_value_prefix,
+                    draft.defaultPolicy.localizedDisplayName(),
+                ),
+                onClick = { policyMenuOpen = true },
+                enabled = enabled,
+            )
             TagloomDropdownMenu(expanded = policyMenuOpen && enabled, onDismissRequest = { policyMenuOpen = false }) {
                 DefaultValuePolicy.entries.forEach { policy ->
                     val selected = policy == draft.defaultPolicy
@@ -264,9 +266,11 @@ private fun DefaultValueInput(
             var menuOpen by remember(draft.propertyId) { mutableStateOf(false) }
             val selected = definition.options.firstOrNull { option -> option.id == draft.defaultValueText }
             Box {
-                OutlinedButton(onClick = { menuOpen = true }, enabled = enabled) {
-                    Text(selected?.label ?: stringResource(Res.string.editor_tag_select_default_option))
-                }
+                TagloomSecondaryButton(
+                    text = selected?.label ?: stringResource(Res.string.editor_tag_select_default_option),
+                    onClick = { menuOpen = true },
+                    enabled = enabled,
+                )
                 TagloomDropdownMenu(expanded = menuOpen && enabled, onDismissRequest = { menuOpen = false }) {
                     definition.options.forEach { option ->
                         val selectedOption = option.id == draft.defaultValueText

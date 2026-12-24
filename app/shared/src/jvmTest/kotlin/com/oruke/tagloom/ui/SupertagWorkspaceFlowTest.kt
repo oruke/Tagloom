@@ -73,8 +73,8 @@ class SupertagWorkspaceFlowTest {
             onAllNodes(isRoot())[0].performMouseInput { moveTo(topLeft) }
             onNodeWithText("默认值：不设置").performScrollTo().performClick()
             onNodeWithText("创建时填入").performClick()
-            // 在表单下方故意遗漏默认值，确认固定提示可见且草稿保持，然后修正并重试真实保存。
-            onNodeWithText("取消", substring = false).performScrollTo()
+            // 滚至表单底部并故意遗漏默认值，确认顶部置顶栏下方的固定提示可见且草稿保持，随后修正并重试真实保存。
+            onNodeWithTag("supertag-template-input").performScrollTo()
             onNodeWithTag("supertag-name").assertIsNotDisplayed()
             onNodeWithTag("supertag-save").performClick()
             onNodeWithTag("supertag-save-error").assertIsDisplayed()

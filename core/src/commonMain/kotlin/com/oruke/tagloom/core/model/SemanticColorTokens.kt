@@ -6,18 +6,48 @@ package com.oruke.tagloom.core.model
  * 同时服务于普通标签、单选/多选/级联属性选项以及超级标签（笔记类型），并向下兼容历史内置语义 token。
  */
 object SemanticColorTokens {
+    /** 中性灰语义色 token。 */
+    const val GRAY: String = "gray"
+
+    /** 红色语义色 token。 */
+    const val RED: String = "red"
+
+    /** 橙色语义色 token。 */
+    const val ORANGE: String = "orange"
+
+    /** 黄色语义色 token。 */
+    const val YELLOW: String = "yellow"
+
+    /** 绿色语义色 token。 */
+    const val GREEN: String = "green"
+
+    /** 青色语义色 token。 */
+    const val TEAL: String = "teal"
+
+    /** 蓝色语义色 token。 */
+    const val BLUE: String = "blue"
+
+    /** 靛蓝语义色 token。 */
+    const val INDIGO: String = "indigo"
+
+    /** 紫色语义色 token。 */
+    const val PURPLE: String = "purple"
+
+    /** 粉色语义色 token。 */
+    const val PINK: String = "pink"
+
     /** 全部 10 个标准可选颜色 token。 */
     val ALL: List<String> = listOf(
-        "gray",
-        "red",
-        "orange",
-        "yellow",
-        "green",
-        "teal",
-        "blue",
-        "indigo",
-        "purple",
-        "pink",
+        GRAY,
+        RED,
+        ORANGE,
+        YELLOW,
+        GREEN,
+        TEAL,
+        BLUE,
+        INDIGO,
+        PURPLE,
+        PINK,
     )
 
     /** 自由新建标签或选项时用于自动轮换分配的 9 个有彩色 token。 */

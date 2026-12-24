@@ -799,4 +799,25 @@
     <string name="shortcuts_item_toggle_todo">Toggle todo checkbox</string>
     <string name="shortcuts_item_toggle_companion">Toggle AI companion pane</string>
     <string name="shortcuts_item_agent_send">Send agent message</string>
+    <string name="preset_note_types_locale">en</string>
+    <string name="supertag_icon_task">Task checklist</string>
+    <string name="supertag_icon_meeting">Meeting</string>
+    <string name="supertag_icon_bug">Issue / Bug</string>
+    <string name="supertag_picker_enabled_section">Enabled types</string>
+    <string name="supertag_picker_presets_section">Recommended presets · enable &amp; create</string>
+    <string name="supertag_picker_preset_badge">Preset</string>
+    <string name="supertag_library_presets_title">Recommended presets</string>
+    <string name="supertag_library_presets_description">Enable on demand to save into your encrypted workspace. Customize properties, colors, icons, and templates anytime.</string>
+    <string name="supertag_preset_enable">Enable</string>
+    <string name="supertag_preset_enabling">Enabling...</string>
+    <string name="supertag_preset_enabled_toast">Enabled "%1$s" note type</string>
+    <string name="supertag_preset_template_badge">Template</string>
+    <string name="supertag_template_title">Body template</string>
+    <string name="supertag_template_hint">Automatically populates new notes of this type from this Markdown skeleton (leave blank for an empty note).</string>
+    <string name="supertag_template_placeholder">Example:&#10;## Context &amp; goals&#10;&#10;## Action items&#10;- [ ] First step</string>
+    <string name="supertag_template_clear">Clear template</string>
+    <string name="supertag_template_block_count">%1$d template blocks</string>
+    <string name="supertag_template_empty">No body template configured</string>
+    <string name="supertag_action_new_note">New note with this type</string>
+    <string name="supertag_search_clear">Clear search</string>
 </resources>

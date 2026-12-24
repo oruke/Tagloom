@@ -2,6 +2,7 @@ package com.oruke.tagloom.editor
 
 import com.oruke.tagloom.core.domain.tag.TagResolution
 import com.oruke.tagloom.core.domain.tag.TagResolver
+import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
@@ -19,6 +20,7 @@ import com.oruke.tagloom.core.workspace.WorkspaceDefaults
  * @param availableProperties 已确认属性与当前表单的新属性草稿。
  * @param aiAccessPolicy 笔记类型默认 AI 访问策略。
  * @param colorToken 显式笔记类型颜色 token；为空表示默认中性色。
+ * @param templateBlocks 新建同类笔记时使用的正文结构模板块列表。
  * @return 已规范化且不会制造继承环的标签定义。
  */
 internal fun TagloomEditorState.buildTagDefinitionDraft(
@@ -30,6 +32,7 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
     availableProperties: List<com.oruke.tagloom.core.model.PropertyDefinition> = propertyDefinitions,
     aiAccessPolicy: com.oruke.tagloom.core.model.AiAccessPolicy = existing.aiAccessPolicy,
     colorToken: String? = existing.colorToken,
+    templateBlocks: List<Block> = existing.templateBlocks,
 ): TagDefinition {
     val normalizedName = name.trim()
     val normalizedParents = parentTagIds.distinct()
@@ -46,6 +49,7 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
         name = normalizedName,
         parentTagIds = normalizedParents,
         propertyBindings = propertyBindings,
+        templateBlocks = templateBlocks,
         iconKey = iconKey,
         colorToken = colorToken?.trim()?.takeIf(String::isNotEmpty),
         aiAccessPolicy = aiAccessPolicy,

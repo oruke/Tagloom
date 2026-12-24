@@ -799,4 +799,25 @@
     <string name="shortcuts_item_toggle_todo">切换待办勾选状态</string>
     <string name="shortcuts_item_toggle_companion">开关右侧 AI 伴随栏</string>
     <string name="shortcuts_item_agent_send">发送对话消息</string>
+    <string name="preset_note_types_locale">zh</string>
+    <string name="supertag_icon_task">任务清单</string>
+    <string name="supertag_icon_meeting">会议讨论</string>
+    <string name="supertag_icon_bug">问题排查</string>
+    <string name="supertag_picker_enabled_section">已启用类型</string>
+    <string name="supertag_picker_presets_section">推荐预置 · 点击即启用并新建</string>
+    <string name="supertag_picker_preset_badge">预置</string>
+    <string name="supertag_library_presets_title">推荐预置类型</string>
+    <string name="supertag_library_presets_description">按需一键启用后写入加密工作区，启用后可自由调整属性、颜色图标与正文模板。</string>
+    <string name="supertag_preset_enable">启用</string>
+    <string name="supertag_preset_enabling">启用中...</string>
+    <string name="supertag_preset_enabled_toast">已启用「%1$s」笔记类型</string>
+    <string name="supertag_preset_template_badge">含模板</string>
+    <string name="supertag_template_title">正文模板</string>
+    <string name="supertag_template_hint">新建该类型笔记时自动生成以下 Markdown 骨架结构（留空则新建空白笔记）。</string>
+    <string name="supertag_template_placeholder">例如：&#10;## 背景与目标&#10;&#10;## 行动项&#10;- [ ] 第一步</string>
+    <string name="supertag_template_clear">清空模板</string>
+    <string name="supertag_template_block_count">当前包含 %1$d 个模板块</string>
+    <string name="supertag_template_empty">未配置正文模板</string>
+    <string name="supertag_action_new_note">新建该类型笔记</string>
+    <string name="supertag_search_clear">清空搜索</string>
 </resources>
