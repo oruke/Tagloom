@@ -77,6 +77,10 @@ object NoteThreeWayMergeService {
             linkMetadata = if (context.defaultWinner == MergeSide.LOCAL) local.note.linkMetadata else remote.note.linkMetadata,
             aiAccessPolicy = ThreeWayValueMerge.merge(base.aiAccessPolicy, local.note.aiAccessPolicy, remote.note.aiAccessPolicy)
                 .let { result -> if (!result.conflicted) result.value else if (context.defaultWinner == MergeSide.LOCAL) local.note.aiAccessPolicy else remote.note.aiAccessPolicy },
+            pinned = ThreeWayValueMerge.merge(base.pinned, local.note.pinned, remote.note.pinned)
+                .let { result -> if (!result.conflicted) result.value else if (context.defaultWinner == MergeSide.LOCAL) local.note.pinned else remote.note.pinned },
+            pinnedOrder = ThreeWayValueMerge.merge(base.pinnedOrder, local.note.pinnedOrder, remote.note.pinnedOrder)
+                .let { result -> if (!result.conflicted) result.value else if (context.defaultWinner == MergeSide.LOCAL) local.note.pinnedOrder else remote.note.pinnedOrder },
             propertyValues = mergeMap(
                 base = base.propertyValues,
                 local = local.note.propertyValues,

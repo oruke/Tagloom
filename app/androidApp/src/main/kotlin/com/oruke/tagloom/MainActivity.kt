@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.oruke.tagloom.capability.AndroidTagloomViewModel
+import com.oruke.tagloom.platform.AndroidDocumentFileGateway
 
 /** Android 宿主只负责窗口、系统文档入口和能力会话生命周期。 */
 class MainActivity : ComponentActivity() {
@@ -29,8 +30,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             // 系统栏、刘海和输入法属于宿主窗口边界，共享编辑器只处理可绘制内容区。
+            val documentFileGateway = AndroidDocumentFileGateway(host.documents)
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                App(capabilities = host.capabilities, appState = host.appState)
+                App(
+                    capabilities = host.capabilities,
+                    documentFileGateway = documentFileGateway,
+                    appState = host.appState,
+                )
             }
         }
     }

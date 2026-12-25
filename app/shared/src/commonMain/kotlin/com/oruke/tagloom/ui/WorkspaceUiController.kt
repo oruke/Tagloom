@@ -63,6 +63,9 @@ internal class WorkspaceUiController(
     /** 超级标签表单独立编排，复用同一工作区网关与编辑器目录。 */
     val supertags = WorkspaceSupertagController(gateway, editorState)
 
+    /** Markdown 笔记、Schema JSON 与浏览器书签导入导出统一编排器。 */
+    val exchange = WorkspaceExchangeController(gateway, editorState)
+
     /** 当前工作区 UI 阶段。 */
     var phase: WorkspaceUiPhase by mutableStateOf(WorkspaceUiPhase.INITIALIZING)
         private set

@@ -161,6 +161,7 @@ class DesktopWorkspaceSession internal constructor(
             DesktopNoteTagSchemaMigration.migrate(schemaStore, unlocked, ::nextSchemaWriteContext)?.let { manifest ->
                 refreshManifest(manifest)
             }
+            ensureBuiltinNoteTypes()
         }
         openState()
     }

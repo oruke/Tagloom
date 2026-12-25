@@ -4,17 +4,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -241,7 +245,16 @@ internal fun NoteAiAccessPolicyControl(
 }
 
 /**
- * 渲染超级标签（笔记类型）维护页中的默认 `AiAccessPolicy` 配置区与子类型继承影响预览。
+ * 渲染超级标签（笔记类型）维护页中的默认 `AiAccessPolicy` 横向三联扁平选项卡与子类型继承影响预览。
+ *
+ * 宽屏（`>= 560.dp`）以三列等宽卡片横向并排展示，窄屏自动折行堆叠，去除传统厚重单选圆圈。
+ *
+ * @param state 当前工作区状态。
+ * @param original 正在维护的超级标签原始定义。
+ * @param parentTagIds 当前草稿父标签列表。
+ * @param selectedPolicy 当前选中的默认 AI 策略。
+ * @param enabled 是否允许切换策略。
+ * @param onSelectPolicy 切换策略回调。
  */
 @Composable
 internal fun SupertagAiAccessPolicySection(
@@ -259,63 +272,134 @@ internal fun SupertagAiAccessPolicySection(
         AiAccessPolicyResolver(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
             .previewTagImpact(original.id, selectedPolicy, tagsMap, notes)
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(Res.string.agent_policy_supertag_section_title), style = MaterialTheme.typography.titleMedium)
+    val options = listOf(
+        Triple(AiAccessPolicy.ALLOW, Res.string.agent_policy_option_allow, Res.string.agent_policy_option_allow_desc),
+        Triple(AiAccessPolicy.REFERENCE_ONLY, Res.string.agent_policy_option_ref_only, Res.string.agent_policy_option_ref_only_desc),
+        Triple(AiAccessPolicy.LOCKED, Res.string.agent_policy_option_locked, Res.string.agent_policy_option_locked_desc),
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            stringResource(Res.string.agent_policy_supertag_section_hint),
+            text = stringResource(Res.string.agent_policy_supertag_section_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(Res.string.agent_policy_supertag_section_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        listOf(
-            Triple(AiAccessPolicy.ALLOW, Res.string.agent_policy_option_allow, Res.string.agent_policy_option_allow_desc),
-            Triple(AiAccessPolicy.REFERENCE_ONLY, Res.string.agent_policy_option_ref_only, Res.string.agent_policy_option_ref_only_desc),
-            Triple(AiAccessPolicy.LOCKED, Res.string.agent_policy_option_locked, Res.string.agent_policy_option_locked_desc),
-        ).forEach { (policy, titleRes, descRes) ->
-            val selected = selectedPolicy == policy
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = enabled) { onSelectPolicy(policy) }
-                    .testTag("supertag-ai-policy-${policy.name.lowercase()}"),
-                shape = MaterialTheme.shapes.small,
-                color = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                ),
-            ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val horizontalCards = maxWidth >= 540.dp
+            if (horizontalCards) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    RadioButton(selected = selected, onClick = if (enabled) ({ onSelectPolicy(policy) }) else null)
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(titleRes), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            AiAccessPolicyBadge(policy = policy, showAllow = true)
-                        }
-                        Text(
-                            stringResource(descRes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    options.forEach { (policy, titleRes, descRes) ->
+                        SupertagAiPolicyCard(
+                            policy = policy,
+                            title = stringResource(titleRes),
+                            description = stringResource(descRes),
+                            selected = selectedPolicy == policy,
+                            enabled = enabled,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = { onSelectPolicy(policy) },
+                        )
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.forEach { (policy, titleRes, descRes) ->
+                        SupertagAiPolicyCard(
+                            policy = policy,
+                            title = stringResource(titleRes),
+                            description = stringResource(descRes),
+                            selected = selectedPolicy == policy,
+                            enabled = enabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onSelectPolicy(policy) },
                         )
                     }
                 }
             }
         }
         Text(
-            stringResource(
+            text = stringResource(
                 Res.string.agent_policy_supertag_impact,
                 impact.descendantTagIds.size,
                 impact.inheritingNoteCount,
                 impact.changedNoteCount,
             ),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.testTag("supertag-ai-policy-impact"),
         )
+    }
+}
+
+/**
+ * 渲染横向三联 / 窄屏单列共用的扁平紧凑 AI 访问策略选择卡片。
+ *
+ * @param policy 目标策略枚举。
+ * @param title 策略名称。
+ * @param description 策略简述。
+ * @param selected 当前是否选中。
+ * @param enabled 是否允许点击。
+ * @param modifier 外部布局修饰符。
+ * @param onClick 点击选择回调。
+ */
+@Composable
+private fun SupertagAiPolicyCard(
+    policy: AiAccessPolicy,
+    title: String,
+    description: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier
+            .tagloomHandPointer(enabled)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag("supertag-ai-policy-${policy.name.lowercase()}"),
+        shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (selected) 1.25.dp else TagloomSurfaceTokens.HairlineBorderWidth,
+            color = if (selected) MaterialTheme.colorScheme.primary else tagloomSubtleDividerColor(),
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
+                AiAccessPolicyBadge(policy = policy, showAllow = true)
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

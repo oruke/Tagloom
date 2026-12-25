@@ -249,6 +249,7 @@ object MemoryNoteSchemas {
         name = labels.typeName,
         parentTagIds = listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID),
         iconKey = "memory",
+        colorToken = "purple",
         propertyBindings = listOf(
             TagPropertyBinding(
                 propertyId = TIER_PROPERTY_ID,

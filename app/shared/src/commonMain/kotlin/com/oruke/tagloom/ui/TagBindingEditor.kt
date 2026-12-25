@@ -19,13 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,27 +38,36 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.DefaultValuePolicy
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyTypes
-import com.oruke.tagloom.editor.TagPropertyBindingDraft
 import com.oruke.tagloom.editor.TagBindingEditorRow
+import com.oruke.tagloom.editor.TagPropertyBindingDraft
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
 /**
- * 渲染继承或本级属性的约束和默认策略，名称与类型始终使用只读文本。
+ * 渲染继承、扩展或内置核心属性的扁平紧凑折叠行：
+ * 单行标题压紧名称、字段类型徽标、内置锁徽标与来源说明；展开内采用紧凑开关胶囊与扁平输入框。
  *
  * @param row 当前属性、继承来源与本级覆盖状态。
  * @param enabled 保存期间禁止继续修改绑定。
+ * @param isCoreLocked 是否为 7 个系统内置类型的核心锁定属性（禁止从类型移除）。
  * @param onChange 更新绑定草稿。
  * @param onRemove 移除本级绑定；继承项由此恢复父级设置。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TagBindingDraftEditor(
     row: TagBindingEditorRow,
     enabled: Boolean,
+    isCoreLocked: Boolean = false,
     onChange: (TagPropertyBindingDraft) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -72,9 +79,9 @@ internal fun TagBindingDraftEditor(
     val focused by headerInteraction.collectIsFocusedAsState()
     val pressed by headerInteraction.collectIsPressedAsState()
     val headerColor = when {
-        pressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-        focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-        hovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
+        pressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+        focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
+        hovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
         else -> Color.Transparent
     }
     val expansionState = stringResource(
@@ -84,52 +91,106 @@ internal fun TagBindingDraftEditor(
         modifier = Modifier.fillMaxWidth().testTag("supertag-property-${draft.propertyId.value}"),
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
-        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, tagloomSubtleDividerColor()),
+        border = BorderStroke(
+            width = TagloomSurfaceTokens.HairlineBorderWidth,
+            color = if (focused) MaterialTheme.colorScheme.primary else tagloomSubtleDividerColor(),
+        ),
     ) {
-        Column(
-            modifier = Modifier.padding(4.dp),
-        ) {
-            // 自绘轻量交互底色，避免默认 indication 形成紧贴文字的矩形灰条；键盘焦点保留清晰轮廓。
+        Column(Modifier.fillMaxWidth()) {
+            // 单行扁平属性标题栏：名称 + 类型胶囊 + 内置锁徽标 + 来源摘要 + 折叠箭头。
             Row(
-                modifier = Modifier.fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius))
                     .background(headerColor)
-                    .border(1.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, MaterialTheme.shapes.small)
                     .hoverable(headerInteraction)
+                    .tagloomHandPointer()
                     .clickable(interactionSource = headerInteraction, indication = null, role = Role.Button) {
                         expanded = !expanded
                     }
                     .semantics { stateDescription = expansionState }
                     .testTag("supertag-property-header-${draft.propertyId.value}")
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        definition?.name
+                        text = definition?.name
                             ?: stringResource(Res.string.editor_tag_missing_property, draft.propertyId.value),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        definition?.type?.localizedDisplayName()
-                            ?: stringResource(Res.string.editor_tag_schema_damaged),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (definition == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = definition?.type?.localizedDisplayName()
+                                ?: stringResource(Res.string.editor_tag_schema_damaged),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (isCoreLocked) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(5.dp),
+                            modifier = Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("supertag-property-locked-${draft.propertyId.value}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.ic_lock),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(10.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(Res.string.supertag_builtin_core_locked),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                     TagBindingOrigin(row)
                 }
-                TagloomChevronDown(Modifier.size(16.dp).rotate(if (expanded) 180f else 0f))
+                TagloomChevronDown(Modifier.size(14.dp).rotate(if (expanded) 180f else 0f))
             }
+
             if (expanded) {
+                HorizontalDivider(
+                    thickness = TagloomSurfaceTokens.HairlineBorderWidth,
+                    color = tagloomSubtleDividerColor(),
+                )
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (row.conflicted && definition != null) {
                         TagBindingConflictChoices(row, enabled, onChange)
                     } else if (definition != null) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             BindingToggle(stringResource(Res.string.editor_tag_required), draft.required, enabled) { checked ->
                                 onChange(draft.copy(required = checked))
                             }
@@ -141,14 +202,31 @@ internal fun TagBindingDraftEditor(
                             }
                         }
                         DefaultPolicyEditor(draft, definition, enabled, onChange)
-                        if (draft.readonly) Text(stringResource(Res.string.supertag_readonly_hint), style = MaterialTheme.typography.bodySmall)
+                        if (draft.readonly) {
+                            Text(
+                                text = stringResource(Res.string.supertag_readonly_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    if (row.declaredLocally) TextButton(
-                        onClick = onRemove,
-                        enabled = enabled,
-                        modifier = Modifier.testTag("supertag-property-remove-${draft.propertyId.value}"),
-                    ) {
-                        Text(stringResource(if (row.inheritedProperty != null) Res.string.supertag_restore_inheritance else Res.string.editor_action_remove))
+                    if (isCoreLocked) {
+                        Text(
+                            text = stringResource(Res.string.supertag_builtin_core_locked_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (row.declaredLocally) {
+                        CompactGhostAction(
+                            text = stringResource(
+                                if (row.inheritedProperty != null) Res.string.supertag_restore_inheritance
+                                else Res.string.editor_action_remove,
+                            ),
+                            enabled = enabled,
+                            destructive = row.inheritedProperty == null,
+                            modifier = Modifier.testTag("supertag-property-remove-${draft.propertyId.value}"),
+                            onClick = onRemove,
+                        )
                     }
                 }
             }
@@ -215,7 +293,7 @@ private fun DefaultPolicyEditor(
 }
 
 /**
- * 按属性类型渲染默认值输入，选项类属性始终保存稳定选项 ID。
+ * 按属性类型渲染默认值输入，选项类属性始终保存稳定选项 ID，文本默认输入统一采用扁平 [TagloomCompactTextField]。
  *
  * @param draft 当前绑定草稿。
  * @param definition 属性定义。
@@ -312,22 +390,21 @@ private fun DefaultValueInput(
             }
         }
 
-        else -> OutlinedTextField(
-            value = draft.defaultValueText,
-            onValueChange = { value -> onChange(draft.copy(defaultValueText = value)) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-            label = { Text(stringResource(Res.string.editor_tag_default_value)) },
-            placeholder = {
-                Text(stringResource(Res.string.editor_tag_input_default_value))
-            },
-            singleLine = true,
-        )
+        else -> {
+            val defaultLabel = stringResource(Res.string.editor_tag_default_value)
+            TagloomCompactTextField(
+                value = draft.defaultValueText,
+                onValueChange = { value -> onChange(draft.copy(defaultValueText = value)) },
+                label = defaultLabel,
+                placeholder = defaultLabel,
+                enabled = enabled,
+            )
+        }
     }
 }
 
 /**
- * 渲染标签属性约束的紧凑复选项。
+ * 渲染扁平紧凑开关胶囊（替代原生大号 Material `Checkbox`），完整保留无障碍复选框语义。
  *
  * @param label 约束名称。
  * @param checked 当前状态。
@@ -341,9 +418,67 @@ private fun BindingToggle(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
-        Text(label, style = MaterialTheme.typography.bodySmall)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val containerColor = when {
+        checked -> MaterialTheme.colorScheme.primaryContainer
+        hovered && enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = when {
+        checked -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        hovered && enabled -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .hoverable(interaction)
+            .tagloomHandPointer(enabled)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off },
+        color = containerColor,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(TagloomSurfaceTokens.HairlineBorderWidth, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(13.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .border(
+                        width = 1.dp,
+                        color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        shape = RoundedCornerShape(3.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(9.dp),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (checked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 
@@ -362,13 +497,31 @@ internal fun SchemaPill(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Surface(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
-        color = if (emphasized) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .hoverable(interaction)
+            .tagloomHandPointer(enabled)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
+        color = when {
+            emphasized -> MaterialTheme.colorScheme.primaryContainer
+            hovered && enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
         contentColor = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(
+            width = TagloomSurfaceTokens.HairlineBorderWidth,
+            color = if (emphasized) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else tagloomSubtleDividerColor(),
+        ),
     ) {
-        Text(label, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 

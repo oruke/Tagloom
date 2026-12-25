@@ -52,6 +52,9 @@ internal fun rememberWorkspacePaletteActions(
     onOpenSettings: (() -> Unit)?,
     onOpenShortcuts: () -> Unit,
     onExportMarkdown: (() -> Unit)?,
+    onTogglePinCurrentNote: (() -> Unit)? = null,
+    onImportMarkdown: (() -> Unit)? = null,
+    onExportAllMarkdownZip: (() -> Unit)? = null,
     onLockWorkspace: (() -> Unit)?,
 ): List<CommandPaletteAction> {
     val appearance = LocalAppearanceSettings.current
@@ -175,12 +178,36 @@ internal fun rememberWorkspacePaletteActions(
             onExecute = onOpenSettings,
         )
     }
+    if (hasCurrentDocument && onTogglePinCurrentNote != null) {
+        actions += CommandPaletteAction(
+            id = "toggle-pin-note",
+            label = stringResource(Res.string.command_palette_cmd_toggle_pin),
+            keywords = "pin unpin sidebar favorite 置顶 取消置顶 固定 侧栏",
+            onExecute = onTogglePinCurrentNote,
+        )
+    }
     if (hasCurrentDocument && onExportMarkdown != null) {
         actions += CommandPaletteAction(
             id = "export-markdown",
             label = stringResource(Res.string.command_palette_cmd_export_md),
             keywords = "export markdown md 导出",
             onExecute = onExportMarkdown,
+        )
+    }
+    if (onImportMarkdown != null) {
+        actions += CommandPaletteAction(
+            id = "import-markdown",
+            label = stringResource(Res.string.command_palette_cmd_import_md),
+            keywords = "import markdown md 导入 笔记",
+            onExecute = onImportMarkdown,
+        )
+    }
+    if (onExportAllMarkdownZip != null) {
+        actions += CommandPaletteAction(
+            id = "export-all-markdown",
+            label = stringResource(Res.string.command_palette_cmd_export_all_md),
+            keywords = "export all batch markdown zip 批量导出 笔记",
+            onExecute = onExportAllMarkdownZip,
         )
     }
     actions += CommandPaletteAction(

@@ -291,8 +291,14 @@ class JvmWorkspaceManagerIntegrationTest {
         val manager = testManager(ids)
         manager.prepareCreation(root, TEST_PASSWORD)
         val initial = manager.confirmCreation()
-        assertTrue(initial.tagDefinitions.any { stored -> stored.snapshot.payload.id == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID })
-        assertEquals(4, initial.propertyDefinitions.size)
+        assertTrue(
+            com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.BUILTIN_TAG_IDS.all { id ->
+                initial.tagDefinitions.any { stored -> stored.snapshot.payload.id == id }
+            },
+        )
+        assertTrue(
+            initial.propertyDefinitions.size >= com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.defaultCatalog().properties.size,
+        )
         assertTrue(
             initial.propertyDefinitions.any { stored ->
                 stored.snapshot.payload.id == WorkspaceDefaults.DEFAULT_TAGS_PROPERTY_ID

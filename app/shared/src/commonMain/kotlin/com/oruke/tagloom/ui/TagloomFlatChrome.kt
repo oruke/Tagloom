@@ -155,6 +155,7 @@ internal fun TagloomFlatSearchField(
  * @param enabled 当前是否允许交互。
  * @param buttonSize 命中热区尺寸，默认 `28.dp`。
  * @param iconSize 内部图标尺寸，默认 `16.dp`。
+ * @param tint 可选强制图标着色（如激活/置顶高亮）；为空时遵循默认悬停/常规中性色。
  * @param modifier 外部布局与测试标识修饰符。
  */
 @Composable
@@ -165,6 +166,7 @@ internal fun TagloomFlatIconButton(
     enabled: Boolean = true,
     buttonSize: Dp = 28.dp,
     iconSize: Dp = 16.dp,
+    tint: androidx.compose.ui.graphics.Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -192,6 +194,7 @@ internal fun TagloomFlatIconButton(
             modifier = Modifier.size(iconSize),
             tint = when {
                 !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                tint != null -> tint
                 hovered -> MaterialTheme.colorScheme.onSurface
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },

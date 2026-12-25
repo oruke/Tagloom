@@ -97,6 +97,7 @@ internal fun EditorPane(
     onNavigateBack: (() -> Unit)? = null,
     onNavigateForward: (() -> Unit)? = null,
     onOpenShortcuts: (() -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
 ) {
     var cursorRequest by remember(document.id) { mutableStateOf<EditorCursorTarget?>(null) }
     var commandMenuBlockId by remember(document.id) { mutableStateOf<BlockId?>(null) }
@@ -316,6 +317,7 @@ internal fun EditorPane(
                                         searchEntryModifier = searchEntryModifier,
                                         onNavigateBack = onNavigateBack,
                                         onNavigateForward = onNavigateForward,
+                                        onTogglePin = onTogglePin,
                                     )
                                     Row(Modifier.weight(1f).fillMaxWidth()) {
                                         Box(Modifier.weight(1f).fillMaxSize()) {

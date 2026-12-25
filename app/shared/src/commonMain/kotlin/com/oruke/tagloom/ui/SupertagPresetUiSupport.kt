@@ -13,22 +13,27 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +43,7 @@ import com.oruke.tagloom.core.markdown.MarkdownImportOptions
 import com.oruke.tagloom.core.model.Block
 import com.oruke.tagloom.core.model.BlockId
 import com.oruke.tagloom.core.model.Note
+import com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy
 import com.oruke.tagloom.core.workspace.PresetNoteTypeBundle
 import com.oruke.tagloom.core.workspace.PresetNoteTypeLabels
 import com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas
@@ -45,9 +51,10 @@ import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
 /**
- * 按当前界面语言返回 9 个系统推荐预置笔记类型完整定义包。
+ * 按当前界面语言返回仍保持按需启用的 5 个系统推荐预置笔记类型完整定义包
+ * （项目、会议纪要、技术方案、问题排查、书影音；其余 4 个高频类型已升级为默认启用的系统内置类型）。
  *
- * @return 本地化后的推荐预置类型列表。
+ * @return 本地化后的可选推荐预置类型列表。
  */
 @Composable
 internal fun rememberLocalizedPresetBundles(): List<PresetNoteTypeBundle> {
@@ -58,7 +65,7 @@ internal fun rememberLocalizedPresetBundles(): List<PresetNoteTypeBundle> {
         } else {
             PresetNoteTypeLabels.english()
         }
-        PresetNoteTypeSchemas.catalog(labels)
+        BuiltinNoteTypePolicy.optionalPresetCatalog(labels)
     }
 }
 
@@ -304,6 +311,7 @@ internal fun SupertagTemplateEditorSection(
     readOnly: Boolean,
     enabled: Boolean,
 ) {
+    var focused by remember { mutableStateOf(false) }
     TagloomFlatSectionCard(
         title = stringResource(Res.string.supertag_template_title),
         subtitle = stringResource(Res.string.supertag_template_hint),
@@ -319,31 +327,75 @@ internal fun SupertagTemplateEditorSection(
                 modifier = Modifier.testTag("supertag-template-count"),
             )
             if (!readOnly && markdown.isNotBlank()) {
-                TextButton(
-                    onClick = { onMarkdownChange("") },
-                    enabled = enabled,
-                    modifier = Modifier.testTag("supertag-template-clear"),
+                val clearInteraction = remember { MutableInteractionSource() }
+                val clearHovered by clearInteraction.collectIsHoveredAsState()
+                val clearBg by animateFlatInteractiveSurfaceColor(hovered = clearHovered && enabled)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(clearBg)
+                        .hoverable(clearInteraction)
+                        .tagloomHandPointer(enabled)
+                        .clickable(
+                            interactionSource = clearInteraction,
+                            indication = null,
+                            enabled = enabled,
+                            role = Role.Button,
+                            onClick = { onMarkdownChange("") },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("supertag-template-clear"),
                 ) {
-                    Text(stringResource(Res.string.supertag_template_clear))
+                    Text(
+                        text = stringResource(Res.string.supertag_template_clear),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         },
     ) {
-        OutlinedTextField(
-            value = markdown,
-            onValueChange = onMarkdownChange,
-            modifier = Modifier.fillMaxWidth().testTag("supertag-template-input"),
-            enabled = enabled && !readOnly,
-            minLines = 4,
-            maxLines = 10,
-            shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
-            textStyle = MaterialTheme.typography.bodySmall,
-            placeholder = {
-                Text(
-                    text = stringResource(Res.string.supertag_template_placeholder),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = if (enabled && !readOnly) {
+                MaterialTheme.colorScheme.surface
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
             },
-        )
+            shape = RoundedCornerShape(TagloomSurfaceTokens.ControlCornerRadius),
+            border = BorderStroke(
+                width = if (focused) 1.25.dp else TagloomSurfaceTokens.HairlineBorderWidth,
+                color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) {
+            BasicTextField(
+                value = markdown,
+                onValueChange = onMarkdownChange,
+                enabled = enabled && !readOnly,
+                textStyle = MaterialTheme.typography.bodySmall.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontFamily = FontFamily.Monospace,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 112.dp, max = 260.dp)
+                    .onFocusChanged { focused = it.isFocused }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("supertag-template-input"),
+                decorationBox = { innerTextField ->
+                    Box(Modifier.fillMaxWidth()) {
+                        if (markdown.isEmpty()) {
+                            Text(
+                                text = stringResource(Res.string.supertag_template_placeholder),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+        }
     }
 }

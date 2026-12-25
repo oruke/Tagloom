@@ -130,6 +130,7 @@ private fun SupertagPickerContent(
 ) {
     var query by remember { mutableStateOf("") }
     var selected by remember(query) { mutableStateOf(0) }
+    var keyboardScrollTick by remember { mutableIntStateOf(0) }
     val linkPreset = if (LocalWorkspaceLinks.current?.available == true && state.tagDefinitions.none { it.id == com.oruke.tagloom.core.workspace.LinkNoteSchemas.TYPE_ID }) {
         listOf(com.oruke.tagloom.core.workspace.LinkNoteSchemas.tag(stringResource(Res.string.link_type)))
             .filter { query.isBlank() || it.name.contains(query, true) || "link".contains(query, true) }
@@ -159,8 +160,14 @@ private fun SupertagPickerContent(
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
     LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(selected, query) {
+    LaunchedEffect(query) {
         if (candidates.isNotEmpty()) {
+            list.scrollToItem(0)
+        }
+    }
+    // 仅在键盘上下方向键导航时自动将游标滚入可见区，避免鼠标悬停或点击瞬间把列表项从指针下方拉走。
+    LaunchedEffect(keyboardScrollTick) {
+        if (keyboardScrollTick > 0 && candidates.isNotEmpty()) {
             val clamped = selected.coerceAtMost(candidates.lastIndex)
             val lazyIndex = when {
                 clamped == 0 -> 0
@@ -178,10 +185,14 @@ private fun SupertagPickerContent(
                 onDismiss(); true
             }
             Key.DirectionDown -> {
-                selected = (selected + 1).coerceAtMost((candidates.size - 1).coerceAtLeast(0)); true
+                selected = (selected + 1).coerceAtMost((candidates.size - 1).coerceAtLeast(0))
+                keyboardScrollTick += 1
+                true
             }
             Key.DirectionUp -> {
-                selected = (selected - 1).coerceAtLeast(0); true
+                selected = (selected - 1).coerceAtLeast(0)
+                keyboardScrollTick += 1
+                true
             }
             Key.Enter -> {
                 candidates.getOrNull(selected)?.let(::confirmCandidate); true
@@ -254,7 +265,7 @@ private fun SupertagPickerContent(
 
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 380.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = if (compact) 440.dp else 480.dp),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

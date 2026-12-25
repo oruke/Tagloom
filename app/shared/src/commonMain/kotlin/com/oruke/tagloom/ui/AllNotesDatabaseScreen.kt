@@ -74,9 +74,16 @@ import tagloom.app.shared.generated.resources.all_notes_db_view_kanban
 import tagloom.app.shared.generated.resources.all_notes_db_view_table
 import tagloom.app.shared.generated.resources.database_system_title
 import tagloom.app.shared.generated.resources.editor_sidebar_untitled_note
+import tagloom.app.shared.generated.resources.exchange_import_export
+import tagloom.app.shared.generated.resources.exchange_md_export_zip
+import tagloom.app.shared.generated.resources.exchange_md_import
 import tagloom.app.shared.generated.resources.ic_database_grid
+import tagloom.app.shared.generated.resources.ic_pin
+import tagloom.app.shared.generated.resources.ic_plus
 import tagloom.app.shared.generated.resources.ic_search
 import tagloom.app.shared.generated.resources.ic_sparkle
+import tagloom.app.shared.generated.resources.note_pin_action
+import tagloom.app.shared.generated.resources.note_unpin_action
 
 /**
  * 渲染系统默认且受防误删保护的「全部笔记」根类型 Database 页面。
@@ -92,6 +99,9 @@ internal fun AllNotesDatabaseScreen(
     onCreateNote: () -> Unit,
     onToggleCompanion: (() -> Unit)? = null,
     companionActive: Boolean = false,
+    onTogglePin: ((ObjectId) -> Unit)? = null,
+    onImportMarkdown: (() -> Unit)? = null,
+    onExportMarkdownZip: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val dbTitle = stringResource(Res.string.all_notes_db_title)
@@ -100,6 +110,7 @@ internal fun AllNotesDatabaseScreen(
     var selectedTagIdText by rememberSaveable { mutableStateOf("") }
     var sortByUpdatedDesc by rememberSaveable { mutableStateOf(true) }
     var typeMenuOpen by remember { mutableStateOf(false) }
+    var exchangeMenuOpen by remember { mutableStateOf(false) }
 
     val filterTagId = selectedTagIdText.takeIf { it.isNotBlank() }?.let(::TagId)
     val projection = remember(
@@ -162,18 +173,48 @@ internal fun AllNotesDatabaseScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.weight(1f))
-                Surface(
-                    modifier = Modifier.clickable(onClick = onCreateNote).testTag("all-notes-create-button"),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Text(
-                        stringResource(Res.string.agent_sidebar_new_note),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                if (onImportMarkdown != null || onExportMarkdownZip != null) {
+                    Box {
+                        TagloomSecondaryButton(
+                            text = stringResource(Res.string.exchange_import_export),
+                            onClick = { exchangeMenuOpen = true },
+                            modifier = Modifier.testTag("all-notes-exchange-menu"),
+                        )
+                        TagloomDropdownMenu(
+                            expanded = exchangeMenuOpen,
+                            onDismissRequest = { exchangeMenuOpen = false },
+                        ) {
+                            if (onImportMarkdown != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_md_import),
+                                    modifier = Modifier.testTag("all-notes-import-md"),
+                                    onClick = {
+                                        exchangeMenuOpen = false
+                                        onImportMarkdown()
+                                    },
+                                )
+                            }
+                            if (onExportMarkdownZip != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_md_export_zip),
+                                    enabled = projection.rows.isNotEmpty(),
+                                    modifier = Modifier.testTag("all-notes-export-md-zip"),
+                                    onClick = {
+                                        exchangeMenuOpen = false
+                                        onExportMarkdownZip()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                 }
+                TagloomPrimaryButton(
+                    text = stringResource(Res.string.agent_sidebar_new_note),
+                    onClick = onCreateNote,
+                    leadingIcon = Res.drawable.ic_plus,
+                    modifier = Modifier.testTag("all-notes-create-button"),
+                )
                 if (onToggleCompanion != null) {
                     Spacer(Modifier.width(6.dp))
                     IconButton(
@@ -315,7 +356,7 @@ internal fun AllNotesDatabaseScreen(
                 when (viewKind) {
                     ViewPresentationKinds.KANBAN -> AllNotesKanbanContent(state, projection, onOpenNote, Modifier.weight(1f))
                     ViewPresentationKinds.GALLERY -> AllNotesGalleryContent(state, projection, onOpenNote, Modifier.weight(1f))
-                    else -> AllNotesTableContent(state, projection, onOpenNote, Modifier.weight(1f))
+                    else -> AllNotesTableContent(state, projection, onOpenNote, onTogglePin, Modifier.weight(1f))
                 }
             }
         }
@@ -327,6 +368,7 @@ private fun AllNotesTableContent(
     state: TagloomEditorState,
     projection: DatasetProjection,
     onOpenNote: (ObjectId) -> Unit,
+    onTogglePin: ((ObjectId) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val dateTime = currentDateTimeSettings()
@@ -335,6 +377,9 @@ private fun AllNotesTableContent(
     val aiField = FieldRef(FieldRefKinds.SYSTEM, systemField = SystemFieldNames.AI_ACCESS_POLICY)
     val updatedField = FieldRef(FieldRefKinds.SYSTEM, systemField = SystemFieldNames.UPDATED_AT)
     val tagNames = remember(state.tagDefinitions.toList()) { state.tagDefinitions.associate { it.id.value to it.name } }
+    val pinnedIds = remember(state.documents.toList()) {
+        state.documents.filter { it.note.pinned }.mapTo(hashSetOf()) { it.id }
+    }
 
     Column(modifier.fillMaxWidth()) {
         Row(
@@ -345,6 +390,9 @@ private fun AllNotesTableContent(
             Text(stringResource(Res.string.all_notes_db_col_type), Modifier.weight(0.9f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(Res.string.all_notes_db_col_ai_policy), Modifier.width(88.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(Res.string.all_notes_db_col_updated), Modifier.width(150.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onTogglePin != null) {
+                Spacer(Modifier.width(32.dp))
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -353,6 +401,7 @@ private fun AllNotesTableContent(
                 val rawType = row.values[typeField].datasetContentText()
                 val typeDisplay = rawType.split(", ").mapNotNull { id -> tagNames[id.trim()] }.joinToString(" · ").ifBlank { "Note" }
                 val updatedDisplay = dateTime.format(row.values[updatedField].datasetContentText())
+                val isPinned = row.noteId in pinnedIds
                 Surface(
                     modifier = Modifier.fillMaxWidth().clickable { onOpenNote(row.noteId) }.testTag("all-notes-row-${row.noteId.value}"),
                     color = MaterialTheme.colorScheme.surface,
@@ -388,6 +437,24 @@ private fun AllNotesTableContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
+                            if (onTogglePin != null) {
+                                val pinLabel = stringResource(
+                                    if (isPinned) Res.string.note_unpin_action else Res.string.note_pin_action,
+                                )
+                                Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterEnd) {
+                                    TagloomTooltipBox(tooltip = pinLabel) {
+                                        TagloomFlatIconButton(
+                                            icon = Res.drawable.ic_pin,
+                                            contentDescription = pinLabel,
+                                            onClick = { onTogglePin(row.noteId) },
+                                            buttonSize = 26.dp,
+                                            iconSize = 14.dp,
+                                            tint = if (isPinned) MaterialTheme.colorScheme.primary else null,
+                                            modifier = Modifier.testTag("all-notes-pin-${row.noteId.value}"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     }

@@ -50,9 +50,28 @@ class DesktopWorkspaceSchemaStore(
      * 扫描 schema 密文并逻辑隔离缺失、摘要错误或认证失败对象。
      *
      * @param unlocked 当前已认证 manifest 与主密钥。
-     * @return 有效 schema 快照和脱敏完整性问题。
+     * @return 有效活动 schema 快照和脱敏完整性问题。
      */
-    suspend fun inspect(unlocked: UnlockedWorkspaceManifest): DesktopWorkspaceSchemaLoadResult = withContext(Dispatchers.IO) {
+    suspend fun inspect(unlocked: UnlockedWorkspaceManifest): DesktopWorkspaceSchemaLoadResult {
+        val raw = inspectAll(unlocked)
+        return DesktopWorkspaceSchemaLoadResult(
+            tags = raw.allTags
+                .filterNot { snapshot -> snapshot.header.deleted }
+                .sortedWith(compareBy({ snapshot -> snapshot.payload.name }, { snapshot -> snapshot.header.objectId.value })),
+            properties = raw.allProperties
+                .filterNot { snapshot -> snapshot.header.deleted }
+                .sortedWith(compareBy({ snapshot -> snapshot.payload.name }, { snapshot -> snapshot.header.objectId.value })),
+            issues = raw.issues,
+        )
+    }
+
+    /**
+     * 扫描全部 schema 快照（保留 tombstone 快照，以便重新启用已删除的预置/内置类型或导入同 ID Schema 时沿 Change DAG 安全复活）。
+     *
+     * @param unlocked 当前已认证 manifest 与主密钥。
+     * @return 包含活动与 tombstone 在内的全量 schema 快照和完整性问题。
+     */
+    private suspend fun inspectAll(unlocked: UnlockedWorkspaceManifest): DesktopRawSchemaLoadResult = withContext(Dispatchers.IO) {
         val tagResult = loadRecords(
             unlocked = unlocked,
             kind = ManifestObjectKind.TAG,
@@ -81,19 +100,15 @@ class DesktopWorkspaceSchemaStore(
                 )
             },
         )
-        DesktopWorkspaceSchemaLoadResult(
-            tags = tagResult.snapshots
-                .filterNot { snapshot -> snapshot.header.deleted }
-                .sortedWith(compareBy({ snapshot -> snapshot.payload.name }, { snapshot -> snapshot.header.objectId.value })),
-            properties = propertyResult.snapshots
-                .filterNot { snapshot -> snapshot.header.deleted }
-                .sortedWith(compareBy({ snapshot -> snapshot.payload.name }, { snapshot -> snapshot.header.objectId.value })),
+        DesktopRawSchemaLoadResult(
+            allTags = tagResult.snapshots,
+            allProperties = propertyResult.snapshots,
             issues = tagResult.issues + propertyResult.issues,
         )
     }
 
     /**
-     * 创建或更新一个标签定义，并自动使用当前已确认快照作为事务基线。
+     * 创建、更新或从 tombstone 复活一个标签定义，并自动使用当前已确认快照作为事务基线。
      *
      * @param unlocked 当前已认证 manifest。
      * @param definition 待确认完整标签定义。
@@ -109,16 +124,19 @@ class DesktopWorkspaceSchemaStore(
             require(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID in definition.parentTagIds && definition.propertyBindings.any { it.propertyId == com.oruke.tagloom.core.workspace.LinkNoteSchemas.URL_ID && it.required } &&
                 definition.propertyBindings.any { it.propertyId == com.oruke.tagloom.core.workspace.LinkNoteSchemas.GROUP_ID && !it.required && it.defaultPolicy == com.oruke.tagloom.core.model.DefaultValuePolicy.NONE && it.defaultValue == null }) { "link-schema-incompatible" }
         }
-        val catalog = inspect(unlocked)
-        require(catalog.issues.isEmpty()) { "schema-integrity-failure" }
-        val definitions = catalog.tags.map { it.payload }.associateBy { it.id } + (definition.id to definition)
+        val raw = inspectAll(unlocked)
+        require(raw.issues.isEmpty()) { "schema-integrity-failure" }
+        val activeTags = raw.allTags.filterNot { it.header.deleted }
+        val activeProperties = raw.allProperties.filterNot { it.header.deleted }
+        val definitions = activeTags.map { it.payload }.associateBy { it.id } + (definition.id to definition)
         require(TagResolver(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID).resolve(listOf(definition.id), definitions) is TagResolution.Success) {
             "invalid-supertag-inheritance"
         }
-        require(definition.propertyBindings.all { binding -> catalog.properties.any { it.payload.id == binding.propertyId } }) {
+        require(definition.propertyBindings.all { binding -> activeProperties.any { it.payload.id == binding.propertyId } }) {
             "missing-property-definition"
         }
-        val previous = catalog.tags.singleOrNull { snapshot -> snapshot.payload.id == definition.id }
+        // 查找基线快照时必须包含已删除 tombstone，避免重新启用或自动补齐已删内置/预置类型时误按全新对象写入导致 manifest 冲突。
+        val previous = raw.allTags.singleOrNull { snapshot -> snapshot.payload.id == definition.id }
         return transactionService.commitTag(
             unlocked,
             TagDefinitionSnapshotTransactionRequest(definition, previous, context),
@@ -145,7 +163,7 @@ class DesktopWorkspaceSchemaStore(
     }
 
     /**
-     * 创建或更新一个属性定义，并自动使用当前已确认快照作为事务基线。
+     * 创建、更新或从 tombstone 复活一个属性定义，并自动使用当前已确认快照作为事务基线。
      *
      * @param unlocked 当前已认证 manifest。
      * @param definition 待确认完整属性定义。
@@ -157,7 +175,10 @@ class DesktopWorkspaceSchemaStore(
         definition: PropertyDefinition,
         context: WorkspaceSchemaWriteContext,
     ): WorkspaceSchemaSnapshotTransactionResult<PropertyDefinition> {
-        val previous = inspect(unlocked).properties.singleOrNull { snapshot -> snapshot.payload.id == definition.id }
+        val raw = inspectAll(unlocked)
+        require(raw.issues.isEmpty()) { "schema-integrity-failure" }
+        // 同样保留 tombstone 基线，支持重新启用或自动补齐曾被逻辑删除的同 ID 属性定义。
+        val previous = raw.allProperties.singleOrNull { snapshot -> snapshot.payload.id == definition.id }
         return transactionService.commitProperty(
             unlocked,
             PropertyDefinitionSnapshotTransactionRequest(definition, previous, context),
@@ -239,5 +260,17 @@ private data class DesktopSchemaRecordLoadResult<T>(
     /** 通过摘要与 AEAD 认证的快照。 */
     val snapshots: List<ObjectSnapshot<T>>,
     /** 已逻辑隔离的对象问题。 */
+    val issues: List<DesktopObjectIntegrityIssue>,
+)
+
+/**
+ * 保存包含活动与 tombstone 快照在内的全量 schema 扫描结果，供写入事务查找历史基线。
+ */
+private data class DesktopRawSchemaLoadResult(
+    /** 包含 tombstone 在内的全部已认证标签快照。 */
+    val allTags: List<ObjectSnapshot<TagDefinition>>,
+    /** 包含 tombstone 在内的全部已认证属性快照。 */
+    val allProperties: List<ObjectSnapshot<PropertyDefinition>>,
+    /** 已跳过的损坏 schema 对象。 */
     val issues: List<DesktopObjectIntegrityIssue>,
 )

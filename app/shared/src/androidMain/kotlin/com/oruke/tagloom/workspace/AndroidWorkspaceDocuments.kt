@@ -30,8 +30,12 @@ class AndroidWorkspaceDocuments(
     private var createAttachmentDocument: ActivityResultLauncher<String>? = null
     /** 密文备份与附件导入选择器。 */
     private var openDocument: ActivityResultLauncher<Array<String>>? = null
+    /** 多文件文本导入选择器（用于批量导入 Markdown）。 */
+    private var openMultipleDocuments: ActivityResultLauncher<Array<String>>? = null
     /** 同一宿主只允许一个等待结果的文档请求。 */
     private var pending: CompletableDeferred<Uri?>? = null
+    /** 同一宿主只允许一个等待多选结果的文档请求。 */
+    private var pendingMultiple: CompletableDeferred<List<Uri>>? = null
 
     /**
      * 在 Activity onCreate 中注册系统文档入口；重建时更新宿主绑定。
@@ -48,6 +52,9 @@ class AndroidWorkspaceDocuments(
         openDocument = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
             pending?.complete(it)
         }
+        openMultipleDocuments = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+            pendingMultiple?.complete(it)
+        }
     }
 
     /**
@@ -56,13 +63,18 @@ class AndroidWorkspaceDocuments(
      */
     fun detach(activity: ComponentActivity) {
         if (owner !== activity) return
-        if (!activity.isChangingConfigurations) pending?.complete(null)
+        if (!activity.isChangingConfigurations) {
+            pending?.complete(null)
+            pendingMultiple?.complete(emptyList())
+        }
         createDocument?.unregister()
         createAttachmentDocument?.unregister()
         openDocument?.unregister()
+        openMultipleDocuments?.unregister()
         createDocument = null
         createAttachmentDocument = null
         openDocument = null
+        openMultipleDocuments = null
         owner = null
     }
 
@@ -186,6 +198,57 @@ class AndroidWorkspaceDocuments(
                 output.flush()
             } ?: error("无法打开目标导出位置")
             true
+        }
+    }
+
+    /**
+     * 通过 Android SAF 选取一个或多个 UTF-8 文本文件（用于 Markdown、Schema JSON 与书签导入）。
+     *
+     * @param mimeFilters 允许的 MIME 过滤列表。
+     * @param allowMultiple 是否允许多选。
+     * @return 读取到的 `(文件名, 文本)` 列表。
+     */
+    suspend fun pickTextFiles(
+        mimeFilters: Array<String>,
+        allowMultiple: Boolean,
+    ): List<Pair<String, String>> {
+        val uris = if (allowMultiple) {
+            val launcher = openMultipleDocuments ?: return emptyList()
+            withContext(Dispatchers.Main) {
+                val deferred = CompletableDeferred<List<Uri>>()
+                pendingMultiple = deferred
+                launcher.launch(mimeFilters)
+                deferred.await().also { if (pendingMultiple === deferred) pendingMultiple = null }
+            }
+        } else {
+            val launcher = openDocument ?: return emptyList()
+            val single = withContext(Dispatchers.Main) {
+                val deferred = CompletableDeferred<Uri?>()
+                pending = deferred
+                launcher.launch(mimeFilters)
+                deferred.await().also { if (pending === deferred) pending = null }
+            }
+            listOfNotNull(single)
+        }
+        if (uris.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            uris.mapNotNull { uri ->
+                val name = resolveDisplayName(uri) ?: "import.txt"
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buf)
+                        if (count < 0) break
+                        total += count
+                        if (total > 10 * 1024 * 1024) return@use null
+                        out.write(buf, 0, count)
+                    }
+                    out.toByteArray()
+                } ?: return@mapNotNull null
+                name to bytes.decodeToString()
+            }
         }
     }
 

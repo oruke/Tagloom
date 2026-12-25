@@ -30,6 +30,7 @@ import com.oruke.tagloom.core.model.PropertyOptionInputMode
 import com.oruke.tagloom.core.model.PropertyTypes
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
+import com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy
 import com.oruke.tagloom.core.workspace.LinkNoteSchemas
 import com.oruke.tagloom.editor.PropertyDefinitionDestination
 import com.oruke.tagloom.editor.PropertyOptionDraft
@@ -173,7 +174,7 @@ internal fun PropertyDefinitionDialog(
                                     hierarchical = checked
                                     if (!checked) optionDrafts = optionDrafts.map { it.copy(parentOptionId = null) }
                                 },
-                                enabled = request.existing?.id != LinkNoteSchemas.GROUP_ID,
+                                enabled = request.existing?.id?.let { !BuiltinNoteTypePolicy.requiresHierarchical(it) } ?: true,
                             )
                             Text(stringResource(Res.string.option_hierarchical), style = MaterialTheme.typography.bodyMedium)
                         }
@@ -213,7 +214,10 @@ internal fun PropertyDefinitionDialog(
                                 if (position == index) option.copy(parentOptionId = parent) else option
                             }
                         },
-                        usedOptionIds = request.existing?.let { LocalPropertyOptionCatalog.current?.used(it.id) }.orEmpty(),
+                        usedOptionIds = request.existing?.let { existingProp ->
+                            LocalPropertyOptionCatalog.current?.used(existingProp.id).orEmpty() +
+                                BuiltinNoteTypePolicy.protectedOptionIdsFor(existingProp.id)
+                        }.orEmpty(),
                         onLabelChange = { index, label ->
                             optionDrafts = optionDrafts.mapIndexed { currentIndex, option ->
                                 if (currentIndex == index) option.copy(label = label) else option

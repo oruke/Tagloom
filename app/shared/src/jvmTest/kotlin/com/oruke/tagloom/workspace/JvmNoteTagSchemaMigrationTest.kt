@@ -42,7 +42,12 @@ class JvmNoteTagSchemaMigrationTest {
         val reopened = manager.unlock(root, TEST_SECRET)
         assertEquals(note, reopened.notes.single().snapshot.payload)
         assertEquals(saved.id, reopened.notes.single().id)
-        assertEquals(2, reopened.tagDefinitions.single().snapshot.payload.propertyBindings.size)
+        assertEquals(
+            2,
+            reopened.tagDefinitions
+                .single { it.id.value == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID.value }
+                .snapshot.payload.propertyBindings.size,
+        )
     }
 
     /** 验证旧根绑定只迁移一次，既有笔记密文、手动绑定及自定义类型均保留。 */
@@ -88,7 +93,14 @@ class JvmNoteTagSchemaMigrationTest {
         assertEquals(note, migrated.notes.single().snapshot.payload)
         assertTrue(noteBytes.contentEquals(Files.readAllBytes(notePath)))
         assertEquals(customType, migrated.tagDefinitions.single { it.id.value == customType.id.value }.snapshot.payload)
-        assertEquals(4, migrated.propertyDefinitions.size)
+        assertTrue(
+            com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.BUILTIN_TAG_IDS.all { id ->
+                migrated.tagDefinitions.any { it.id.value == id.value }
+            },
+        )
+        assertTrue(
+            migrated.propertyDefinitions.size >= com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.defaultCatalog().properties.size,
+        )
         assertFalse(migrated.readOnly)
         assertTrue(migrated.integrityIssues.isEmpty())
         manager.lock()
@@ -111,7 +123,39 @@ class JvmNoteTagSchemaMigrationTest {
         )
         requireNotNull(manager.sessionOrNull()).saveTagDefinition(customized)
         manager.lock()
-        assertEquals(customized, manager.unlock(root, TEST_SECRET).tagDefinitions.single().snapshot.payload)
+        assertEquals(
+            customized,
+            manager.unlock(root, TEST_SECRET).tagDefinitions
+                .single { it.id.value == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID.value }
+                .snapshot.payload,
+        )
+    }
+
+    /**
+     * 验证旧版本工作区若曾删除过已升级为系统内置的预置类型（留下 tombstone），
+     * 新版解锁执行 `ensureBuiltinNoteTypes()` 时能沿 Change DAG 安全复活而不会阻断工作区打开。
+     */
+    @Test
+    fun revivesLegacyTombstonedBuiltinTagOnUnlock() = withWorkspace { root, manager ->
+        manager.prepareCreation(root, TEST_SECRET)
+        manager.confirmCreation()
+        val session = requireNotNull(manager.sessionOrNull())
+        val tombstone = session.schemaStore.deleteTag(
+            unlocked = session.unlocked,
+            tagId = com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas.DAILY_TYPE_ID,
+            context = session.nextSchemaWriteContext(),
+        )
+        session.refreshManifest(tombstone.encryptedManifest)
+        manager.lock()
+
+        val reopened = manager.unlock(root, TEST_SECRET)
+        assertTrue(
+            reopened.tagDefinitions.any {
+                it.id.value == com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas.DAILY_TYPE_ID.value
+            },
+        )
+        assertFalse(reopened.readOnly)
+        assertTrue(reopened.integrityIssues.isEmpty())
     }
 
     /**

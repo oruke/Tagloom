@@ -12,6 +12,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.oruke.tagloom.daemon.DesktopDaemonConnection
 import com.oruke.tagloom.daemon.DesktopDaemonLauncher
 import com.oruke.tagloom.daemon.runTagloomDaemon
+import com.oruke.tagloom.platform.JvmDocumentFileGateway
 import com.oruke.tagloom.workspace.DesktopRuntimeEnvironment
 import java.awt.Dimension
 import java.util.concurrent.atomic.AtomicBoolean
@@ -92,7 +93,8 @@ fun main(args: Array<String>) {
                     DesktopSystemTray.remove(trayIcon)
                 }
             }
-            App(capabilities = capabilities)
+            val documentFileGateway = remember { JvmDocumentFileGateway() }
+            App(capabilities = capabilities, documentFileGateway = documentFileGateway)
         }
     }
 }

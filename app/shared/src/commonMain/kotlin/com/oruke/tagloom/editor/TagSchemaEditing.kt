@@ -7,6 +7,7 @@ import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
 import com.oruke.tagloom.core.model.TagPropertyBinding
+import com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 
 /**
@@ -37,7 +38,6 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
     val normalizedName = name.trim()
     val normalizedParents = parentTagIds.distinct()
     require(normalizedName.isNotEmpty()) { "标签名称不能为空" }
-    require(existing.id != WorkspaceDefaults.DEFAULT_NOTE_TAG_ID) { "根 Note 标签不能通过普通编辑器修改" }
     require(existing.id !in normalizedParents) { "标签不能继承自己" }
     require(normalizedParents.all { parentId -> tagDefinitions.any { definition -> definition.id == parentId } }) {
         "父标签不存在"
@@ -54,6 +54,11 @@ internal fun TagloomEditorState.buildTagDefinitionDraft(
         colorToken = colorToken?.trim()?.takeIf(String::isNotEmpty),
         aiAccessPolicy = aiAccessPolicy,
     )
+    val builtinErrors = BuiltinNoteTypePolicy.validateTagSave(
+        existing = tagDefinitions.firstOrNull { it.id == existing.id },
+        candidate = definition,
+    )
+    require(builtinErrors.isEmpty()) { builtinErrors.joinToString(separator = "；") }
     val errors = validateTagDefinition(definition)
     require(errors.isEmpty()) { errors.joinToString(separator = "；") }
     return definition

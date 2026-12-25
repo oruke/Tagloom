@@ -53,6 +53,7 @@ internal data class SupertagIconChoice(
 /** 用户可明确选择的内置矢量目录，不依赖外部服务。 */
 internal val supertagIcons = listOf(
     SupertagIconChoice("link", Res.string.link_type, Res.drawable.ic_link),
+    SupertagIconChoice("memory", Res.string.memory_center_title, Res.drawable.ic_sparkle),
     SupertagIconChoice("task", Res.string.supertag_icon_task, Res.drawable.ic_task_check),
     SupertagIconChoice("meeting", Res.string.supertag_icon_meeting, Res.drawable.ic_meeting),
     SupertagIconChoice("bug", Res.string.supertag_icon_bug, Res.drawable.ic_bug),

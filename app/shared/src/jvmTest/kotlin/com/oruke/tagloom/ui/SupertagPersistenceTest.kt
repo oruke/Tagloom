@@ -52,10 +52,17 @@ class SupertagPersistenceTest {
             gateway.deleteNote(note.id)
             gateway.deleteTagDefinition(parent.id)
             assertFailsWith<IllegalArgumentException> { gateway.deleteTagDefinition(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID) }
+            assertFailsWith<IllegalArgumentException> {
+                gateway.deleteTagDefinition(com.oruke.tagloom.core.workspace.LinkNoteSchemas.TYPE_ID)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                gateway.deleteTagDefinition(com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas.TASK_TYPE_ID)
+            }
             gateway.lock()
             assertEquals(
-                listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID),
-                gateway.openRecentWorkspace().tagDefinitions.map { it.definition.id })
+                com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.BUILTIN_TAG_IDS,
+                gateway.openRecentWorkspace().tagDefinitions.mapTo(linkedSetOf()) { it.definition.id },
+            )
         }
     }
 
@@ -87,6 +94,40 @@ class SupertagPersistenceTest {
             assertEquals(
                 tag,
                 environment.gateway.openRecentWorkspace().tagDefinitions.single { it.definition.id == tag.id }.definition
+            )
+        }
+    }
+
+    /**
+     * 验证曾被逻辑删除（写入 tombstone）的自定义/预置类型，在重新启用或重新保存同 ID 时可沿 Change DAG 安全复活。
+     */
+    @Test
+    fun revivesTombstonedCustomTagAcrossReopen() = runBlocking {
+        WorkspaceSettingsTestEnvironment().use { environment ->
+            val gateway = environment.gateway
+            gateway.openRecentWorkspace()
+
+            val customTag = TagDefinition(
+                id = com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas.PROJECT_TYPE_ID,
+                name = "项目",
+                parentTagIds = listOf(WorkspaceDefaults.DEFAULT_NOTE_TAG_ID),
+                iconKey = "briefcase",
+            )
+            gateway.saveTagDefinition(customTag)
+            gateway.deleteTagDefinition(customTag.id)
+            gateway.lock()
+
+            val afterDelete = gateway.openRecentWorkspace()
+            assertTrue(afterDelete.tagDefinitions.none { it.definition.id == customTag.id })
+
+            val revived = gateway.saveTagDefinition(customTag.copy(name = "项目复活版")).definition
+            assertEquals("项目复活版", revived.name)
+            gateway.lock()
+
+            val reopened = gateway.openRecentWorkspace()
+            assertEquals(
+                "项目复活版",
+                reopened.tagDefinitions.single { it.definition.id == customTag.id }.definition.name,
             )
         }
     }

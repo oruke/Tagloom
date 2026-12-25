@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +48,7 @@ import com.oruke.tagloom.core.model.AiAccessPolicy
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.TagloomEditorState
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
@@ -87,6 +90,11 @@ internal fun Modifier.onTagloomSecondaryClick(
  * @param onDismiss 关闭菜单回调。
  * @param onRequestDelete 请求延迟可撤销删除该笔记。
  * @param onNotify 操作完成后的轻提示消息回调（如复制成功）。
+ * @param onTogglePin 可选置顶/取消置顶该笔记回调。
+ * @param canMovePinUp 是否允许在置顶分区内上移。
+ * @param canMovePinDown 是否允许在置顶分区内下移。
+ * @param onMovePinUp 置顶上移回调。
+ * @param onMovePinDown 置顶下移回调。
  */
 @Suppress("DEPRECATION")
 @Composable
@@ -97,6 +105,11 @@ internal fun SidebarNoteContextMenu(
     onDismiss: () -> Unit,
     onRequestDelete: (EditorDocument) -> Unit,
     onNotify: (String) -> Unit,
+    onTogglePin: (() -> Unit)? = null,
+    canMovePinUp: Boolean = false,
+    canMovePinDown: Boolean = false,
+    onMovePinUp: (() -> Unit)? = null,
+    onMovePinDown: (() -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     val noteActions = LocalWorkspaceNoteActions.current
@@ -137,6 +150,47 @@ internal fun SidebarNoteContextMenu(
         onDismissRequest = onDismiss,
         modifier = Modifier.widthIn(min = 200.dp).testTag("sidebar-doc-menu-${document.id.value}"),
     ) {
+        if (onTogglePin != null) {
+            TagloomMenuItem(
+                text = stringResource(
+                    if (document.note.pinned) Res.string.note_unpin_action else Res.string.note_pin_action,
+                ),
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_pin),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (document.note.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.testTag("sidebar-note-action-pin"),
+                onClick = {
+                    onDismiss()
+                    onTogglePin()
+                },
+            )
+            if (document.note.pinned && canMovePinUp && onMovePinUp != null) {
+                TagloomMenuItem(
+                    text = stringResource(Res.string.note_pin_move_up),
+                    modifier = Modifier.testTag("sidebar-note-action-pin-up"),
+                    onClick = {
+                        onDismiss()
+                        onMovePinUp()
+                    },
+                )
+            }
+            if (document.note.pinned && canMovePinDown && onMovePinDown != null) {
+                TagloomMenuItem(
+                    text = stringResource(Res.string.note_pin_move_down),
+                    modifier = Modifier.testTag("sidebar-note-action-pin-down"),
+                    onClick = {
+                        onDismiss()
+                        onMovePinDown()
+                    },
+                )
+            }
+            TagloomMenuDivider()
+        }
         TagloomMenuItem(
             text = stringResource(Res.string.sidebar_note_rename),
             modifier = Modifier.testTag("sidebar-note-action-rename"),

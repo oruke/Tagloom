@@ -104,7 +104,10 @@ import tagloom.app.shared.generated.resources.editor_nav_forward
 import tagloom.app.shared.generated.resources.editor_nav_forward_to
 import tagloom.app.shared.generated.resources.ic_more
 import tagloom.app.shared.generated.resources.ic_outline
+import tagloom.app.shared.generated.resources.ic_pin
 import tagloom.app.shared.generated.resources.ic_sparkle
+import tagloom.app.shared.generated.resources.note_pin_action
+import tagloom.app.shared.generated.resources.note_unpin_action
 
 /** 桌面端笔记置顶顶栏高度（与右侧 `AgentCompanionPane` 顶栏严格平齐）。 */
 internal val EDITOR_TOP_BAR_HEIGHT_DESKTOP = 46.dp
@@ -172,6 +175,7 @@ internal fun EditorStickyTopBar(
     searchEntryModifier: Modifier = Modifier,
     onNavigateBack: (() -> Unit)? = null,
     onNavigateForward: (() -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
 ) {
     var exportMenuOpen by remember(document.id) { mutableStateOf(false) }
     val agentController = LocalWorkspaceAgentHarness.current?.takeIf { it.available }
@@ -505,10 +509,29 @@ internal fun EditorStickyTopBar(
                     }
                 }
 
-                // 2.3 页面操作组：页内查找 + 导出 + 更多操作
+                // 2.3 页面操作组：置顶 + 页内查找 + 导出 + 更多操作
                 if (!isDiffReview) {
                     if (wideViewport) {
                         TopBarGroupDivider()
+                    }
+                    if (onTogglePin != null) {
+                        val pinTooltip = stringResource(
+                            if (document.note.pinned) Res.string.note_unpin_action else Res.string.note_pin_action,
+                        )
+                        EditorTopBarIconButton(
+                            tooltip = pinTooltip,
+                            contentDescription = pinTooltip,
+                            active = document.note.pinned,
+                            onClick = onTogglePin,
+                            modifier = Modifier.testTag("editor-pin-toggle"),
+                        ) { tint ->
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_pin),
+                                contentDescription = null,
+                                modifier = Modifier.size(EDITOR_TOP_BAR_ICON_SIZE),
+                                tint = tint,
+                            )
+                        }
                     }
                     Box {
                         LocalNoteSearch.current?.let { search ->

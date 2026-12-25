@@ -107,6 +107,7 @@ internal fun WorkspaceSessionShell(
                 state = controller.editorState,
                 storageMode = controller.serverRecovery.status?.mode ?: WorkspaceStorageMode.LOCAL,
                 supertagController = controller.supertags,
+                exchangeController = controller.exchange,
                 databaseController = controller.databaseController,
                 documentFileGateway = documentFileGateway,
                 onSaveRequest = {

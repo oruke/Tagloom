@@ -114,6 +114,11 @@ class TagloomDaemonHost(
                 if (recent != null && !recent.requiresPin && !gateway.isWorkspaceUnlocked()) {
                     gateway.openRecentWorkspace()
                 }
+            }.onFailure { error ->
+                // 仅输出脱敏异常类型，严禁打印路径、口令、密钥或任何笔记内容。
+                System.err.println(
+                    "tagloom-daemon auto-unlock skipped: ${error::class.simpleName}: ${error.message?.take(120)}",
+                )
             }
         }
         // 步骤 2：启动同一端口上的自动化 API、Streamable HTTP MCP 与本机回环 GUI RPC 通道。

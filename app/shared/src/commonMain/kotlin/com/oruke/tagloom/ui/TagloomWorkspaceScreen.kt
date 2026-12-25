@@ -29,6 +29,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
+import com.oruke.tagloom.core.exchange.TagloomSchemaExchangeBundle
+import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.PropertyId
 import com.oruke.tagloom.core.model.TagDefinition
@@ -46,6 +48,7 @@ import com.oruke.tagloom.editor.canRedo
 import com.oruke.tagloom.editor.canUndo
 import com.oruke.tagloom.editor.createDocumentWithSupertag
 import com.oruke.tagloom.editor.createTagDefinitionDraft
+import com.oruke.tagloom.editor.movePinnedDocument
 import com.oruke.tagloom.editor.navigateBack
 import com.oruke.tagloom.editor.navigateForward
 import com.oruke.tagloom.editor.planFreePropertyOption
@@ -53,6 +56,7 @@ import com.oruke.tagloom.editor.redo
 import com.oruke.tagloom.editor.search.NoteSearchState
 import com.oruke.tagloom.editor.setAppliedObjectType
 import com.oruke.tagloom.editor.setPropertyAttached
+import com.oruke.tagloom.editor.togglePinDocument
 import com.oruke.tagloom.editor.undo
 import com.oruke.tagloom.editor.upsertPropertyDefinition
 import com.oruke.tagloom.editor.upsertTagDefinition
@@ -73,6 +77,7 @@ import tagloom.app.shared.generated.resources.*
 internal fun TagloomWorkspaceScreen(
     state: TagloomEditorState,
     supertagController: WorkspaceSupertagController? = null,
+    exchangeController: WorkspaceExchangeController? = null,
     databaseController: DatabaseEditorController? = null,
     documentFileGateway: DocumentFileGateway? = null,
     onSaveRequest: () -> Unit = {},
@@ -101,6 +106,7 @@ internal fun TagloomWorkspaceScreen(
     val blockDeletedMessage = stringResource(Res.string.editor_block_deleted_toast)
     val undoActionLabel = stringResource(Res.string.editor_action_undo)
     val noteRestoredMessage = stringResource(Res.string.editor_note_restored_toast)
+    val exportUnavailableMessage = stringResource(Res.string.editor_export_unavailable)
     ConfigureEditorContentNames(state)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -137,7 +143,9 @@ internal fun TagloomWorkspaceScreen(
     var commandPaletteInitialQuery by remember { mutableStateOf("") }
     var shortcutsDialogOpen by remember { mutableStateOf(false) }
     var outlineToggleSignal by remember { mutableLongStateOf(0L) }
+    var pendingSchemaImportBundle by remember { mutableStateOf<TagloomSchemaExchangeBundle?>(null) }
     val tagController = remember(state, supertagController) { supertagController ?: WorkspaceSupertagController(null, state) }
+    val exchange = remember(state, exchangeController) { exchangeController ?: WorkspaceExchangeController(null, state) }
 
     val openCommandPalette: (String) -> Unit = { initialQuery ->
         commandPaletteInitialQuery = initialQuery
@@ -145,6 +153,141 @@ internal fun TagloomWorkspaceScreen(
     }
     val notifyToast: (String) -> Unit = { message ->
         coroutineScope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
+    }
+    val togglePinNote: (ObjectId) -> Unit = { targetId ->
+        val updated = state.togglePinDocument(targetId)
+        if (updated != null) {
+            coroutineScope.launch {
+                noteActions?.saveDocumentById(targetId)
+                val title = updated.note.title.trim().ifEmpty { untitledNoteLabel }
+                val message = getString(
+                    if (updated.note.pinned) Res.string.note_pinned_toast else Res.string.note_unpinned_toast,
+                    title,
+                )
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+            }
+        }
+    }
+    val movePinnedNote: (ObjectId, Int) -> Unit = { targetId, delta ->
+        val mutated = state.movePinnedDocument(targetId, delta)
+        if (mutated.isNotEmpty()) {
+            coroutineScope.launch {
+                mutated.forEach { doc -> noteActions?.saveDocumentById(doc.id) }
+            }
+        }
+    }
+    val importMarkdownAction: () -> Unit = {
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val title = getString(Res.string.exchange_md_import)
+                val summary = runCatching { exchange.importMarkdownNotes(gateway, title) }
+                    .onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrNull()
+                if (summary != null && summary.importedCount > 0) {
+                    agentController?.syncRecentNotes()
+                    notifyToast(getString(Res.string.exchange_md_import_done, summary.importedCount))
+                }
+            }
+        }
+    }
+    val exportMarkdownZipAction: () -> Unit = {
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val count = runCatching { exchange.exportMarkdownZip(gateway) }
+                    .onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrNull() ?: 0
+                if (count > 0) {
+                    notifyToast(getString(Res.string.exchange_md_export_done, count))
+                }
+            }
+        }
+    }
+    val importSchemaAction: () -> Unit = {
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val title = getString(Res.string.exchange_schema_import)
+                runCatching { exchange.pickSchemaBundle(gateway, title) }
+                    .onSuccess { bundle -> if (bundle != null) pendingSchemaImportBundle = bundle }
+                    .onFailure { notifyToast(getString(Res.string.exchange_schema_invalid)) }
+            }
+        }
+    }
+    val exportAllSchemaAction: () -> Unit = {
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val ok = runCatching { exchange.exportSchemaJson(gateway, state.tagDefinitions.toList()) }
+                    .onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrDefault(false)
+                if (ok) notifyToast(getString(Res.string.exchange_schema_export_done))
+            }
+        }
+    }
+    val exportSingleSchemaAction: (TagDefinition) -> Unit = { targetTag ->
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val ok = runCatching {
+                    exchange.exportSchemaJson(gateway, listOf(targetTag), "tagloom-type-${targetTag.name}")
+                }.onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrDefault(false)
+                if (ok) notifyToast(getString(Res.string.exchange_schema_export_done))
+            }
+        }
+    }
+    val importBookmarksAction: () -> Unit = {
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val title = getString(Res.string.exchange_bookmarks_import)
+                val groupName = getString(Res.string.link_group)
+                val summary = runCatching { exchange.importBookmarks(gateway, title, groupName) }
+                    .onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrNull()
+                if (summary != null) {
+                    agentController?.syncRecentNotes()
+                    notifyToast(
+                        getString(
+                            Res.string.exchange_bookmarks_import_done,
+                            summary.createdCount,
+                            summary.skippedDuplicateCount,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    val exportBookmarksAction: (Boolean) -> Unit = { asJson ->
+        val gateway = documentFileGateway
+        if (gateway == null) {
+            notifyToast(exportUnavailableMessage)
+        } else {
+            coroutineScope.launch {
+                val count = runCatching { exchange.exportBookmarks(gateway, asJson) }
+                    .onFailure { notifyToast(getString(Res.string.exchange_operation_failed)) }
+                    .getOrNull() ?: 0
+                if (count > 0) {
+                    notifyToast(getString(Res.string.exchange_bookmarks_export_done, count))
+                } else {
+                    notifyToast(getString(Res.string.exchange_bookmarks_empty))
+                }
+            }
+        }
     }
 
     val dismissSpecialPages = {
@@ -193,7 +336,6 @@ internal fun TagloomWorkspaceScreen(
         if (settingsContent != null) settingsSelected = true
     }
 
-    val exportUnavailableMessage = stringResource(Res.string.editor_export_unavailable)
     val exportFailedMessage = stringResource(Res.string.editor_export_failed)
     val defaultDatabaseName = stringResource(Res.string.database_default_name)
     val databaseOperationFailed = stringResource(Res.string.database_operation_failed)
@@ -370,6 +512,9 @@ internal fun TagloomWorkspaceScreen(
         onExportMarkdown = document?.takeIf { documentFileGateway != null }?.let { targetDoc ->
             { exportDocument(targetDoc, DocumentExportFormat.MARKDOWN) }
         },
+        onTogglePinCurrentNote = document?.let { targetDoc -> { togglePinNote(targetDoc.id) } },
+        onImportMarkdown = if (documentFileGateway != null) importMarkdownAction else null,
+        onExportAllMarkdownZip = if (documentFileGateway != null) exportMarkdownZipAction else null,
         onLockWorkspace = onLockWorkspace,
     )
 
@@ -482,6 +627,8 @@ internal fun TagloomWorkspaceScreen(
                                 openCommandPalette("")
                             },
                             onDeleteDocument = requestDeleteNote,
+                            onTogglePinDocument = togglePinNote,
+                            onMovePinnedDocument = movePinnedNote,
                             onNotify = notifyToast,
                         )
                     },
@@ -489,7 +636,13 @@ internal fun TagloomWorkspaceScreen(
                     val editing = tagRequest
                     when {
                         linkController?.collection?.visible == true -> {
-                            LinkCollectionPane(state, linkController) { id ->
+                            LinkCollectionPane(
+                                state = state,
+                                controller = linkController,
+                                onImportBookmarks = if (documentFileGateway != null) importBookmarksAction else null,
+                                onExportBookmarksHtml = if (documentFileGateway != null) ({ exportBookmarksAction(false) }) else null,
+                                onExportBookmarksJson = if (documentFileGateway != null) ({ exportBookmarksAction(true) }) else null,
+                            ) { id ->
                                 linkController.collection.close()
                                 state.selectDocument(id)
                                 agentController?.promoteRecentNote(id)
@@ -526,6 +679,9 @@ internal fun TagloomWorkspaceScreen(
                                         )
                                     }
                                 },
+                                onImportSchema = if (documentFileGateway != null) importSchemaAction else null,
+                                onExportAllSchema = if (documentFileGateway != null) exportAllSchemaAction else null,
+                                onExportSingleSchema = if (documentFileGateway != null) exportSingleSchemaAction else null,
                             )
                         }
                         agentController?.fullScreenAgentActive == true -> {
@@ -553,6 +709,9 @@ internal fun TagloomWorkspaceScreen(
                                 onCreateNote = createDocument,
                                 onToggleCompanion = if (agentController.available) agentController::toggleCompanionPane else null,
                                 companionActive = agentController.companionVisible,
+                                onTogglePin = togglePinNote,
+                                onImportMarkdown = if (documentFileGateway != null) importMarkdownAction else null,
+                                onExportMarkdownZip = if (documentFileGateway != null) exportMarkdownZipAction else null,
                             )
                         }
                         agentController?.memoryCenterPageActive == true -> {
@@ -623,6 +782,7 @@ internal fun TagloomWorkspaceScreen(
                                 onNavigateBack = navigateBackAction,
                                 onNavigateForward = navigateForwardAction,
                                 onOpenShortcuts = { shortcutsDialogOpen = true },
+                                onTogglePin = { togglePinNote(document.id) },
                             )
                         }
                     }
@@ -668,6 +828,31 @@ internal fun TagloomWorkspaceScreen(
             if (shortcutsDialogOpen) {
                 ShortcutCheatSheetDialog(
                     onDismiss = { shortcutsDialogOpen = false },
+                )
+            }
+            pendingSchemaImportBundle?.let { bundle ->
+                SchemaImportPreviewDialog(
+                    bundle = bundle,
+                    busy = exchange.busy,
+                    onConfirm = { strategy ->
+                        coroutineScope.launch {
+                            runCatching { exchange.commitSchemaImport(bundle, strategy) }
+                                .onSuccess { plan ->
+                                    pendingSchemaImportBundle = null
+                                    notifyToast(
+                                        getString(
+                                            Res.string.exchange_schema_import_done,
+                                            plan.tagsToSave.size,
+                                            plan.propertiesToSave.size,
+                                        ),
+                                    )
+                                }
+                                .onFailure {
+                                    notifyToast(getString(Res.string.exchange_operation_failed))
+                                }
+                        }
+                    },
+                    onDismiss = { pendingSchemaImportBundle = null },
                 )
             }
             if (settingsSelected && settingsContent != null) {

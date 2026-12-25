@@ -5,9 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.TagDefinition
+import com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy
 import com.oruke.tagloom.core.workspace.PresetNoteTypeBundle
 import com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas
-import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.TagloomEditorState
 import com.oruke.tagloom.editor.referencesSupertag
 import com.oruke.tagloom.editor.setAppliedObjectType
@@ -49,7 +49,8 @@ internal class WorkspaceSupertagController(
         busy = true
         failed = false
         return try {
-            require(definition.id != WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
+            val currentTag = editor.tagDefinitions.firstOrNull { it.id == definition.id }
+            require(BuiltinNoteTypePolicy.validateTagSave(currentTag, definition).isEmpty())
             require(editor.validateTagDefinition(definition).isEmpty())
             require(editor.tagDefinitions.none { it.id != definition.id && it.name.equals(definition.name, true) })
             // 属性先确认，失败重试复用草稿 ID；不会产生引用不存在属性的超级标签。
@@ -118,7 +119,7 @@ internal class WorkspaceSupertagController(
         busy = true
         failed = false
         return try {
-            require(definition.id != WorkspaceDefaults.DEFAULT_NOTE_TAG_ID)
+            require(BuiltinNoteTypePolicy.validateTagDelete(definition.id).isEmpty())
             require(editor.documents.none { editor.referencesSupertag(it.note, definition.id) })
             require(editor.tagDefinitions.none { definition.id in it.parentTagIds })
             gateway?.deleteTagDefinition(definition.id)

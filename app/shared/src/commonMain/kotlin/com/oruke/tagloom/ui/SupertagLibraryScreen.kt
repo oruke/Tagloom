@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
+import com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy
 import com.oruke.tagloom.core.workspace.PresetNoteTypeSchemas
 import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.TagloomEditorState
@@ -67,6 +68,9 @@ import tagloom.app.shared.generated.resources.*
  * @param onBack 返回当前笔记。
  * @param onCreateNoteWithTag 可选：从已启用卡片直接新建该类型笔记（含模板与智能默认时间）。
  * @param onPresetEnabled 可选：启用预置类型成功后的轻提示回调。
+ * @param onImportSchema 可选：导入笔记类型 Schema JSON。
+ * @param onExportAllSchema 可选：导出全部已启用笔记类型 Schema JSON。
+ * @param onExportSingleSchema 可选：导出单个笔记类型 Schema JSON。
  */
 @Composable
 internal fun SupertagLibraryScreen(
@@ -77,9 +81,13 @@ internal fun SupertagLibraryScreen(
     onBack: () -> Unit,
     onCreateNoteWithTag: ((TagDefinition) -> Unit)? = null,
     onPresetEnabled: ((String) -> Unit)? = null,
+    onImportSchema: (() -> Unit)? = null,
+    onExportAllSchema: (() -> Unit)? = null,
+    onExportSingleSchema: ((TagDefinition) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var enablingPresetId by remember { mutableStateOf<TagId?>(null) }
+    var exchangeMenuOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val matches = state.findSupertags(query)
     val presetCatalog = rememberLocalizedPresetBundles()
@@ -103,6 +111,42 @@ internal fun SupertagLibraryScreen(
                     onBack = onBack,
                     backDescription = stringResource(Res.string.workspace_settings_back),
                     actions = {
+                        if (onImportSchema != null || onExportAllSchema != null) {
+                            Box {
+                                TagloomSecondaryButton(
+                                    text = stringResource(Res.string.exchange_import_export),
+                                    onClick = { exchangeMenuOpen = true },
+                                    enabled = !controller.busy,
+                                    modifier = Modifier.testTag("supertag-exchange-menu"),
+                                )
+                                TagloomDropdownMenu(
+                                    expanded = exchangeMenuOpen,
+                                    onDismissRequest = { exchangeMenuOpen = false },
+                                ) {
+                                    if (onImportSchema != null) {
+                                        TagloomMenuItem(
+                                            text = stringResource(Res.string.exchange_schema_import),
+                                            modifier = Modifier.testTag("supertag-import-schema"),
+                                            onClick = {
+                                                exchangeMenuOpen = false
+                                                onImportSchema()
+                                            },
+                                        )
+                                    }
+                                    if (onExportAllSchema != null) {
+                                        TagloomMenuItem(
+                                            text = stringResource(Res.string.exchange_schema_export_all),
+                                            enabled = state.tagDefinitions.isNotEmpty(),
+                                            modifier = Modifier.testTag("supertag-export-all-schema"),
+                                            onClick = {
+                                                exchangeMenuOpen = false
+                                                onExportAllSchema()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         TagloomPrimaryButton(
                             text = stringResource(Res.string.editor_tag_create),
                             onClick = onCreate,
@@ -178,6 +222,7 @@ internal fun SupertagLibraryScreen(
                                             controller = controller,
                                             onEdit = onEdit,
                                             onCreateNoteWithTag = onCreateNoteWithTag,
+                                            onExportSingleSchema = onExportSingleSchema,
                                         )
                                     }
                                 }
@@ -282,8 +327,10 @@ private fun EnabledSupertagCard(
     controller: WorkspaceSupertagController,
     onEdit: (TagDefinition) -> Unit,
     onCreateNoteWithTag: ((TagDefinition) -> Unit)?,
+    onExportSingleSchema: ((TagDefinition) -> Unit)?,
 ) {
     val root = tag.id == WorkspaceDefaults.DEFAULT_NOTE_TAG_ID
+    val builtin = BuiltinNoteTypePolicy.isBuiltinTag(tag.id)
     val hasColor = TagloomColorPalette.swatchFor(tag.colorToken) != null
     val tagColors = resolveTagloomChipColors(tag.colorToken)
     val interaction = remember(tag.id) { MutableInteractionSource() }
@@ -372,19 +419,20 @@ private fun EnabledSupertagCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (root) {
+                        if (builtin) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(4.dp),
                             ) {
                                 Text(
-                                    text = stringResource(Res.string.supertag_builtin),
+                                    text = stringResource(Res.string.supertag_builtin_badge),
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else if (tag.templateBlocks.isNotEmpty()) {
+                        }
+                        if (tag.templateBlocks.isNotEmpty()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = RoundedCornerShape(4.dp),
@@ -463,7 +511,7 @@ private fun EnabledSupertagCard(
                                 )
                             }
                             TagloomMenuItem(
-                                text = stringResource(if (root) Res.string.editor_action_view else Res.string.editor_action_edit),
+                                text = stringResource(Res.string.editor_action_edit),
                                 leadingIcon = {
                                     Icon(
                                         painter = painterResource(Res.drawable.ic_settings),
@@ -477,6 +525,24 @@ private fun EnabledSupertagCard(
                                     onEdit(tag)
                                 },
                             )
+                            if (onExportSingleSchema != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_schema_export_single),
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(Res.drawable.ic_export),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("supertag-menu-export-${tag.id.value}"),
+                                    onClick = {
+                                        menuOpen = false
+                                        onExportSingleSchema(tag)
+                                    },
+                                )
+                            }
                             TagloomMenuDivider()
                             TagloomMenuItem(
                                 text = stringResource(Res.string.supertag_delete),
@@ -485,7 +551,7 @@ private fun EnabledSupertagCard(
                                         painter = painterResource(Res.drawable.ic_trash),
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp),
-                                        tint = if (!root && !referenced) {
+                                        tint = if (!builtin && !referenced) {
                                             MaterialTheme.colorScheme.error
                                         } else {
                                             MaterialTheme.colorScheme.outline
@@ -493,16 +559,16 @@ private fun EnabledSupertagCard(
                                     )
                                 },
                                 destructive = true,
-                                enabled = !root && !referenced,
+                                enabled = !builtin && !referenced,
                                 onClick = {
                                     menuOpen = false
                                     controller.clearError()
                                     deleteConfirmOpen = true
                                 },
                             )
-                            if (referenced || root) {
+                            if (referenced || builtin) {
                                 Text(
-                                    text = stringResource(if (root) Res.string.supertag_builtin else Res.string.supertag_delete_blocked),
+                                    text = stringResource(if (builtin) Res.string.supertag_builtin_delete_blocked else Res.string.supertag_delete_blocked),
                                     modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

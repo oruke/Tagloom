@@ -42,6 +42,9 @@ import tagloom.app.shared.generated.resources.*
 internal fun LinkCollectionPane(
     state: TagloomEditorState,
     controller: WorkspaceLinkController,
+    onImportBookmarks: (() -> Unit)? = null,
+    onExportBookmarksHtml: (() -> Unit)? = null,
+    onExportBookmarksJson: (() -> Unit)? = null,
     onOpenNote: (ObjectId) -> Unit,
 ) {
     val query = controller.collection
@@ -50,6 +53,7 @@ internal fun LinkCollectionPane(
         ?: LinkNoteSchemas.properties(groupName).last()
     var picker by remember { mutableStateOf(false) }
     var manage by remember { mutableStateOf(false) }
+    var exchangeMenuOpen by remember { mutableStateOf(false) }
     val ids = query.groupId?.let {
         if (query.includeChildren) PropertyOptionTree.descendants(group.options, it) else setOf(it)
     }.orEmpty()
@@ -184,6 +188,55 @@ internal fun LinkCollectionPane(
                     text = stringResource(Res.string.option_manage),
                     onClick = { manage = true },
                 )
+                if (onImportBookmarks != null || onExportBookmarksHtml != null || onExportBookmarksJson != null) {
+                    Box {
+                        TagloomSecondaryButton(
+                            text = stringResource(Res.string.exchange_import_export),
+                            onClick = { exchangeMenuOpen = true },
+                            modifier = Modifier.testTag("link-exchange-menu"),
+                        )
+                        TagloomDropdownMenu(
+                            expanded = exchangeMenuOpen,
+                            onDismissRequest = { exchangeMenuOpen = false },
+                        ) {
+                            if (onImportBookmarks != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_bookmarks_import),
+                                    modifier = Modifier.testTag("link-import-bookmarks"),
+                                    onClick = {
+                                        exchangeMenuOpen = false
+                                        onImportBookmarks()
+                                    },
+                                )
+                            }
+                            if (onExportBookmarksHtml != null || onExportBookmarksJson != null) {
+                                TagloomMenuDivider()
+                            }
+                            if (onExportBookmarksHtml != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_bookmarks_export_html),
+                                    enabled = notes.isNotEmpty(),
+                                    modifier = Modifier.testTag("link-export-bookmarks-html"),
+                                    onClick = {
+                                        exchangeMenuOpen = false
+                                        onExportBookmarksHtml()
+                                    },
+                                )
+                            }
+                            if (onExportBookmarksJson != null) {
+                                TagloomMenuItem(
+                                    text = stringResource(Res.string.exchange_bookmarks_export_json),
+                                    enabled = notes.isNotEmpty(),
+                                    modifier = Modifier.testTag("link-export-bookmarks-json"),
+                                    onClick = {
+                                        exchangeMenuOpen = false
+                                        onExportBookmarksJson()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             LazyColumn(

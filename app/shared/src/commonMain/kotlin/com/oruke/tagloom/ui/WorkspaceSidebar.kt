@@ -52,8 +52,10 @@ import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.ObjectId
 import com.oruke.tagloom.core.model.SystemDatabaseDefinitions
 import com.oruke.tagloom.core.workspace.MemoryNoteSchemas
+import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import com.oruke.tagloom.editor.EditorDocument
 import com.oruke.tagloom.editor.TagloomEditorState
+import com.oruke.tagloom.editor.pinnedDocuments
 import com.oruke.tagloom.editor.resolveNoteAiAccessPolicy
 import com.oruke.tagloom.platform.WorkspaceAgentThreadEntry
 import com.oruke.tagloom.platform.WorkspaceStorageMode
@@ -89,6 +91,8 @@ internal fun WorkspaceSidebar(
     onDismissSpecialPages: () -> Unit = {},
     onOpenCommandPalette: (() -> Unit)? = null,
     onDeleteDocument: ((EditorDocument) -> Unit)? = null,
+    onTogglePinDocument: ((ObjectId) -> Unit)? = null,
+    onMovePinnedDocument: ((ObjectId, Int) -> Unit)? = null,
     onNotify: ((String) -> Unit)? = null,
 ) {
     val agentController = LocalWorkspaceAgentHarness.current
@@ -171,6 +175,7 @@ internal fun WorkspaceSidebar(
                 color = tagloomSubtleDividerColor(),
             )
 
+            val pinnedNotes = state.pinnedDocuments()
             val topThreads = if (agentController?.available == true) agentController.recentTopThreads else emptyList()
             val displayedNotes = agentController?.recentTopNotes
                 ?: state.visibleDocuments.filterNot { SystemDatabaseDefinitions.isProtectedSystemPage(it.id) }
@@ -180,6 +185,60 @@ internal fun WorkspaceSidebar(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (pinnedNotes.isNotEmpty()) {
+                    item(key = "pinned-notes-header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)
+                                .testTag("sidebar-pinned-section"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.ic_pin),
+                                contentDescription = null,
+                                modifier = Modifier.size(11.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(Res.string.sidebar_pinned_section),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = pinnedNotes.size.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(pinnedNotes, key = { document -> "pinned-${document.id.value}" }) { document ->
+                        val pinIdx = pinnedNotes.indexOfFirst { it.id == document.id }
+                        val noteSelected = !settingsSelected && !supertagsSelected && !linksSelected &&
+                            !allNotesSelected && !memoryCenterSelected && agentController?.fullScreenAgentActive != true &&
+                            document.id == state.selectedDocumentId
+                        SidebarDocumentItem(
+                            state = state,
+                            document = document,
+                            selected = noteSelected,
+                            pinnedSectionItem = true,
+                            canMovePinUp = pinIdx > 0,
+                            canMovePinDown = pinIdx in 0 until pinnedNotes.lastIndex,
+                            onClick = { onSelectDocument(document.id) },
+                            onDeleteDocument = onDeleteDocument,
+                            onTogglePin = onTogglePinDocument?.let { toggle -> { toggle(document.id) } },
+                            onMovePinUp = onMovePinnedDocument?.let { move -> { move(document.id, -1) } },
+                            onMovePinDown = onMovePinnedDocument?.let { move -> { move(document.id, 1) } },
+                            onNotify = onNotify,
+                        )
+                    }
+                    item(key = "pinned-notes-spacer") {
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
                 if (agentController?.available == true) {
                     item(key = "recent-threads-header") {
                         Row(
@@ -277,6 +336,7 @@ internal fun WorkspaceSidebar(
                         selected = noteSelected,
                         onClick = { onSelectDocument(document.id) },
                         onDeleteDocument = onDeleteDocument,
+                        onTogglePin = onTogglePinDocument?.let { toggle -> { toggle(document.id) } },
                         onNotify = onNotify,
                     )
                 }
@@ -730,19 +790,31 @@ private fun SidebarThreadItem(
     }
 }
 
-/** 渲染「最近笔记 Top 5」中的单篇笔记导航行、AI 访问策略徽章以及右键 / 悬停 `⋯` 快捷菜单。 */
+/** 渲染侧栏「置顶」或「最近笔记」中的单篇笔记导航行、类型图标、AI 访问策略徽章及右键 / 悬停 `⋯` 快捷菜单。 */
 @Composable
 private fun SidebarDocumentItem(
     state: TagloomEditorState,
     document: EditorDocument,
     selected: Boolean,
+    pinnedSectionItem: Boolean = false,
+    canMovePinUp: Boolean = false,
+    canMovePinDown: Boolean = false,
     onClick: () -> Unit,
     onDeleteDocument: ((EditorDocument) -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
+    onMovePinUp: (() -> Unit)? = null,
+    onMovePinDown: (() -> Unit)? = null,
     onNotify: ((String) -> Unit)? = null,
 ) {
     val policy = state.resolveNoteAiAccessPolicy(document.note).effectivePolicy
-    var contextMenuOpen by remember(document.id) { mutableStateOf(false) }
-    val enableContextMenu = onDeleteDocument != null
+    var contextMenuOpen by remember(document.id, pinnedSectionItem) { mutableStateOf(false) }
+    val enableContextMenu = onDeleteDocument != null || onTogglePin != null
+    val primaryTag = remember(document.note.directTagIds, state.tagDefinitions.toList()) {
+        val primaryId = document.note.directTagIds.firstOrNull { it != WorkspaceDefaults.DEFAULT_NOTE_TAG_ID }
+            ?: WorkspaceDefaults.DEFAULT_NOTE_TAG_ID
+        state.tagDefinitions.firstOrNull { it.id == primaryId }
+    }
+    val rowTag = if (pinnedSectionItem) "sidebar-pinned-note-${document.id.value}" else "sidebar-note-${document.id.value}"
 
     SidebarNavRow(
         selected = selected,
@@ -750,8 +822,26 @@ private fun SidebarDocumentItem(
         height = 31.dp,
         modifier = Modifier
             .onTagloomSecondaryClick(enabled = enableContextMenu) { contextMenuOpen = true }
-            .testTag("sidebar-note-${document.id.value}"),
+            .testTag(rowTag),
     ) { hovered, isSelected ->
+        if (pinnedSectionItem) {
+            val tagColors = resolveTagloomChipColors(primaryTag?.colorToken)
+            val hasColor = TagloomColorPalette.swatchFor(primaryTag?.colorToken) != null
+            if (primaryTag?.iconKey != null) {
+                SupertagIcon(
+                    key = primaryTag.iconKey,
+                    modifier = Modifier.size(13.dp),
+                    tint = if (hasColor) tagColors.content else MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_pin),
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
         Text(
             text = document.note.title.ifBlank { stringResource(Res.string.editor_sidebar_untitled_note) },
             modifier = Modifier.weight(1f),
@@ -787,7 +877,10 @@ private fun SidebarDocumentItem(
                                 role = Role.Button,
                                 onClick = { contextMenuOpen = true },
                             )
-                            .testTag("sidebar-doc-more-${document.id.value}"),
+                            .testTag(
+                                if (pinnedSectionItem) "sidebar-pinned-more-${document.id.value}"
+                                else "sidebar-doc-more-${document.id.value}",
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -807,8 +900,13 @@ private fun SidebarDocumentItem(
                     document = document,
                     expanded = contextMenuOpen,
                     onDismiss = { contextMenuOpen = false },
-                    onRequestDelete = onDeleteDocument,
+                    onRequestDelete = { target -> onDeleteDocument?.invoke(target) },
                     onNotify = { message -> onNotify?.invoke(message) },
+                    onTogglePin = onTogglePin,
+                    canMovePinUp = canMovePinUp,
+                    canMovePinDown = canMovePinDown,
+                    onMovePinUp = onMovePinUp,
+                    onMovePinDown = onMovePinDown,
                 )
             }
         }

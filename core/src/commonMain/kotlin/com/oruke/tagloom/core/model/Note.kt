@@ -27,6 +27,10 @@ data class Note(
     val linkMetadata: LinkMetadataProvenance? = null,
     /** 单篇笔记显式设定的 AI 访问策略覆盖值；为空时沿关联笔记类型及多父祖先链继承最严格策略。 */
     val aiAccessPolicy: AiAccessPolicy? = null,
+    /** 是否置顶显示在左侧边栏「置顶」自定义页面分区，随权威快照跨设备加密同步。 */
+    val pinned: Boolean = false,
+    /** 置顶分区内的显式排序权重（数值越小越靠前）；未置顶或沿用默认顺序时为空。 */
+    val pinnedOrder: Long? = null,
 ) {
     init {
         require(directTagIds.distinct().size == directTagIds.size) { "笔记直接标签不能重复" }

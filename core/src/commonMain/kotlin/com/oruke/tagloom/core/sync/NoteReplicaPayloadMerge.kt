@@ -12,7 +12,8 @@ import kotlinx.serialization.json.jsonObject
 internal object NoteReplicaPayloadMerge {
     /** Note 当前已知的顶层协议字段；未知扩展单独递归合并，不能覆盖正文专用算法的结果。 */
     private val knownNoteFields = setOf("title", "directTagIds", "propertyValues", "manualPropertyBindings",
-        "propertyStyleOverrides", "blocks", "defaultTabId", "annotations", "linkMetadata", "aiAccessPolicy")
+        "propertyStyleOverrides", "blocks", "defaultTabId", "annotations", "linkMetadata", "aiAccessPolicy",
+        "pinned", "pinnedOrder")
 
     /**
      * 按已认证基线合并 Note，并把需要人工处理的最小安全范围定位到字段或完整 Block。
@@ -77,10 +78,31 @@ internal object NoteReplicaPayloadMerge {
                 basePayload, localPayload, remotePayload)
             if (policyWinner == MergeSide.LOCAL) local.aiAccessPolicy else remote.aiAccessPolicy
         }
+        val pinnedMerge = ThreeWayValueMerge.merge(base.pinned, local.pinned, remote.pinned)
+        val pinnedWinner = SyncWinnerResolver.concurrentWinner(localChange, remoteChange, !local.pinned, !remote.pinned)
+        val pinned = if (!pinnedMerge.conflicted) pinnedMerge.value else {
+            fields += evidence(listOf(ReplicaFieldPathSegment(field = "pinned")), pinnedWinner,
+                basePayload, localPayload, remotePayload)
+            if (pinnedWinner == MergeSide.LOCAL) local.pinned else remote.pinned
+        }
+        val pinnedOrderMerge = ThreeWayValueMerge.merge(base.pinnedOrder, local.pinnedOrder, remote.pinnedOrder)
+        val pinnedOrderWinner = SyncWinnerResolver.concurrentWinner(localChange, remoteChange,
+            local.pinnedOrder == null, remote.pinnedOrder == null)
+        val pinnedOrder = if (!pinned) {
+            null
+        } else if (!pinnedOrderMerge.conflicted) {
+            pinnedOrderMerge.value
+        } else {
+            fields += evidence(listOf(ReplicaFieldPathSegment(field = "pinnedOrder")), pinnedOrderWinner,
+                basePayload, localPayload, remotePayload)
+            if (pinnedOrderWinner == MergeSide.LOCAL) local.pinnedOrder else remote.pinnedOrder
+        }
         val mergedNote = merge.note.copy(
             defaultTabId = defaultTabId,
             linkMetadata = linkMetadata,
             aiAccessPolicy = aiAccessPolicy,
+            pinned = pinned,
+            pinnedOrder = pinnedOrder,
         )
         if (NoteValidator.validate(mergedNote).isNotEmpty()) {
             return NoteReplicaPayloadMergeResult(if (winner == MergeSide.LOCAL) localPayload else remotePayload,

@@ -134,6 +134,7 @@ internal fun CommandPaletteDialog(
     val noteActions = LocalWorkspaceNoteActions.current
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var selectedIndex by remember { mutableIntStateOf(0) }
+    var keyboardScrollTick by remember { mutableIntStateOf(0) }
     var ftsHits by remember { mutableStateOf<List<WorkspaceSearchHit>>(emptyList()) }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -184,8 +185,14 @@ internal fun CommandPaletteDialog(
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
-    LaunchedEffect(selectedIndex, allEntries.size) {
-        if (allEntries.isNotEmpty() && selectedIndex in allEntries.indices) {
+    LaunchedEffect(query) {
+        if (allEntries.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+    // 仅在键盘方向键切换时自动滚入可见区，避免鼠标悬停或点击瞬间把命令项从指针下方拉走。
+    LaunchedEffect(keyboardScrollTick) {
+        if (keyboardScrollTick > 0 && allEntries.isNotEmpty() && selectedIndex in allEntries.indices) {
             listState.animateScrollToItem(selectedIndex)
         }
     }
@@ -254,12 +261,14 @@ internal fun CommandPaletteDialog(
                                     Key.DirectionDown -> {
                                         if (allEntries.isNotEmpty()) {
                                             selectedIndex = (selectedIndex + 1) % allEntries.size
+                                            keyboardScrollTick += 1
                                         }
                                         true
                                     }
                                     Key.DirectionUp -> {
                                         if (allEntries.isNotEmpty()) {
                                             selectedIndex = (selectedIndex - 1 + allEntries.size) % allEntries.size
+                                            keyboardScrollTick += 1
                                         }
                                         true
                                     }

@@ -7,38 +7,23 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.oruke.tagloom.core.model.PropertyDefinition
 import com.oruke.tagloom.core.model.TagDefinition
 import com.oruke.tagloom.core.model.TagId
 import com.oruke.tagloom.editor.TagPropertyBindingDraft
 import com.oruke.tagloom.editor.TagloomEditorState
-import com.oruke.tagloom.editor.buildTagDefinitionDraft
-import com.oruke.tagloom.editor.toConfirmedBinding
-import com.oruke.tagloom.core.workspace.WorkspaceDefaults
 import org.jetbrains.compose.resources.stringResource
 import tagloom.app.shared.generated.resources.*
 
 /**
- * 渲染超级标签的多父继承选择器。
+ * 渲染超级标签的扁平多父继承选择器，用紧凑胶囊与轻动作按钮替代旧式 `TextButton`。
  *
  * @param state 当前 schema 状态，用于把 ID 映射为名称。
  * @param parentTagIds 当前显式父标签。
@@ -60,7 +45,12 @@ internal fun TagParentEditor(
     onToggle: (TagId) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(Res.string.editor_tag_inherits_from), style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = stringResource(Res.string.editor_tag_inherits_from),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -68,51 +58,55 @@ internal fun TagParentEditor(
         ) {
             if (parentTagIds.isEmpty()) {
                 SchemaPill(
-                    if (editable) {
+                    label = if (editable) {
                         stringResource(Res.string.editor_tag_default_parent)
                     } else {
                         stringResource(Res.string.editor_tag_root_type)
                     },
                     emphasized = false,
+                    enabled = false,
                     onClick = {},
                 )
             } else {
                 parentTagIds.forEach { parentId ->
                     val name = state.tagDefinitions.firstOrNull { definition -> definition.id == parentId }?.name
                         ?: parentId.value
-                    SchemaPill("$name  ×", emphasized = true) { onToggle(parentId) }
+                    SchemaPill("$name  ×", emphasized = true, enabled = editable) { onToggle(parentId) }
                 }
             }
-            if (editable) Box {
-                TextButton(onClick = { onMenuOpenChange(true) }) {
-                    Text(stringResource(Res.string.editor_tag_add_parent))
-                }
-                TagloomDropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { onMenuOpenChange(false) },
-                ) {
-                    candidates.forEach { definition ->
-                        val selected = definition.id in parentTagIds
-                        TagloomMenuItem(
-                            text = definition.name,
-                            leadingIcon = if (selected) {
-                                {
-                                    Text(
-                                        "✓",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else null,
-                            selected = selected,
-                            onClick = { onToggle(definition.id) },
-                        )
+            if (editable) {
+                Box {
+                    CompactGhostAction(
+                        text = stringResource(Res.string.editor_tag_add_parent),
+                        onClick = { onMenuOpenChange(true) },
+                    )
+                    TagloomDropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { onMenuOpenChange(false) },
+                    ) {
+                        candidates.forEach { definition ->
+                            val selected = definition.id in parentTagIds
+                            TagloomMenuItem(
+                                text = definition.name,
+                                leadingIcon = if (selected) {
+                                    {
+                                        Text(
+                                            "✓",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                } else null,
+                                selected = selected,
+                                onClick = { onToggle(definition.id) },
+                            )
+                        }
                     }
                 }
             }
         }
         Text(
-            if (editable) {
+            text = if (editable) {
                 stringResource(Res.string.editor_tag_inheritance_notice)
             } else {
                 stringResource(Res.string.editor_tag_root_inheritance_notice)
@@ -124,9 +118,9 @@ internal fun TagParentEditor(
 }
 
 /**
- * 以不可交互列表展示 Note 根超级标签绑定的基础属性。
+ * 以不可交互列表展示超级标签绑定的只读属性摘要（保留供复用场景调用）。
  *
- * @param bindings 根超级标签当前属性绑定。
+ * @param bindings 目标超级标签当前属性绑定。
  * @param definitions 工作区属性定义目录。
  */
 @Composable

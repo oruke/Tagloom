@@ -48,6 +48,8 @@ internal fun PropertyOptionManagementDialog(
     val excluded = selectedId?.let { PropertyOptionTree.descendants(current.options, it) }.orEmpty()
     val hasChildren = selectedId != null && current.options.any { it.parentOptionId == selectedId }
     val used = selectedId != null && selectedId in catalog.used(definition.id)
+    val builtinProtectedOption = selectedId != null &&
+        selectedId in com.oruke.tagloom.core.workspace.BuiltinNoteTypePolicy.protectedOptionIdsFor(current.id)
     AlertDialog(
         onDismissRequest = { if (!catalog.busy) onDismiss() },
         modifier = Modifier.widthIn(max = 560.dp).testTag("option-management"),
@@ -166,10 +168,16 @@ internal fun PropertyOptionManagementDialog(
                                     }
                                 }
                             },
-                            enabled = !catalog.busy && !hasChildren && !used,
+                            enabled = !catalog.busy && !hasChildren && !used && !builtinProtectedOption,
                             modifier = Modifier.testTag("option-delete")
                         ) { Text(stringResource(Res.string.option_delete)) }
-                        if (hasChildren || used) {
+                        if (builtinProtectedOption) {
+                            Text(
+                                stringResource(Res.string.supertag_builtin_option_locked),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (hasChildren || used) {
                             Text(
                                 stringResource(if (hasChildren) Res.string.option_delete_children else Res.string.option_delete_used),
                                 style = MaterialTheme.typography.bodySmall,
